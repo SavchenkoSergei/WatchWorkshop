@@ -156,18 +156,17 @@ void Workshop::updateMaster(int id, const Master& master) {
 
 
 bool Workshop::addPart(const Part& part) {
-    require({Role::Reception, Role::Admin}, "детали на склад принимает ресепшен");
+    require({ Role::Reception, Role::Admin }, "детали на склад принимает ресепшен");
     checkPart(part);
     std::string name = validation::foldCase(part.getName());
     std::string category = validation::foldCase(part.getCategory());
-    auto same = parts.findIf([&name, &category](const Part& p) {
+    if (auto same = parts.findIf([&name, &category](const Part& p) {
         return validation::foldCase(p.getName()) == name && validation::foldCase(p.getCategory()) == category;
-        });
-    if (same != parts.end()) {                                
+        }); same != parts.end()) {
         if (part.getQuantity() <= 0) throw InvalidInputException("Количество (укажите, сколько привезли)");
         same->addStock(part.getQuantity());
         record("Деталь: приём партии (уже была на складе)", same->getName() + ", количество +" +
-                   std::to_string(part.getQuantity()) + ", остаток " + std::to_string(same->getQuantity()));
+            std::to_string(part.getQuantity()) + ", остаток " + std::to_string(same->getQuantity()));
         return true;
     }
     Part p = part;

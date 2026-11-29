@@ -1,16 +1,18 @@
 #pragma once
 #include <cctype>
+#include <format>
 #include <string>
+#include <string_view>
 
 namespace validation {
-    inline std::string trim(const std::string& s) {
+    inline std::string trim(std::string_view s) {
         std::size_t b = 0, e = s.size();
         while (b < e && std::isspace(static_cast<unsigned char>(s[b]))) ++b;
         while (e > b && std::isspace(static_cast<unsigned char>(s[e - 1]))) --e;
-        return s.substr(b, e - b);
+        return std::string(s.substr(b, e - b));
     }
 
-    inline bool isValidName(const std::string& s) {
+    inline bool isValidName(std::string_view s) {
         if (s.empty() || s.size() > 80) return false;
         bool hasLetter = false;
         for (unsigned char c : s) {
@@ -21,7 +23,7 @@ namespace validation {
         return hasLetter;
     }
 
-    inline bool isValidPhone(const std::string& s) {
+    inline bool isValidPhone(std::string_view s) {
         int digits = 0;
         for (std::size_t i = 0; i < s.size(); ++i) {
             unsigned char c = static_cast<unsigned char>(s[i]);
@@ -33,32 +35,35 @@ namespace validation {
         return digits >= 7 && digits <= 15;
     }
 
-    inline std::string formatPhone(const std::string& s) {
+    inline std::string formatPhone(std::string_view s) {
         std::string d;
         for (unsigned char c : s)
             if (std::isdigit(c)) d += static_cast<char>(c);
-        auto belarus = [](const std::string& n) {
-            return "+375 " + n.substr(0, 2) + " " + n.substr(2, 3) + " " + n.substr(5, 4);
+
+        std::string_view dv = d;
+        auto belarus = [](std::string_view n) {
+            return std::format("+375 {} {} {}", n.substr(0, 2), n.substr(2, 3), n.substr(5, 4));
             };
-        if (d.size() == 12 && d.compare(0, 3, "375") == 0) return belarus(d.substr(3));
-        if (d.size() == 11 && d.compare(0, 2, "80") == 0) return belarus(d.substr(2));
-        if (d.size() == 9) return belarus(d);
-        if (d.size() == 11 && d[0] == '7')
-            return "+7 " + d.substr(1, 3) + " " + d.substr(4, 3) + " " + d.substr(7, 4);
+
+        if (dv.size() == 12 && dv.starts_with("375")) return belarus(dv.substr(3));
+        if (dv.size() == 11 && dv.starts_with("80"))  return belarus(dv.substr(2));
+        if (dv.size() == 9)                           return belarus(dv);
+        if (dv.size() == 11 && dv[0] == '7')
+            return std::format("+7 {} {} {}", dv.substr(1, 3), dv.substr(4, 3), dv.substr(7, 4));
         return trim(s);
     }
 
-    inline bool isValidEmail(const std::string& s) {
+    inline bool isValidEmail(std::string_view s) {
         if (s.empty()) return true;
         std::size_t at = s.find('@');
-        if (at == std::string::npos || at == 0 || s.find('@', at + 1) != std::string::npos) return false;
+        if (at == std::string_view::npos || at == 0 || s.find('@', at + 1) != std::string_view::npos) return false;
         for (unsigned char c : s)
             if (std::isspace(c)) return false;
         std::size_t dot = s.find('.', at + 1);
-        return dot != std::string::npos && dot > at + 1 && dot + 1 < s.size();
+        return dot != std::string_view::npos && dot > at + 1 && dot + 1 < s.size();
     }
 
-    inline bool isValidSerial(const std::string& s) {
+    inline bool isValidSerial(std::string_view s) {
         if (s.empty() || s.size() > 40) return false;
         bool hasAlnum = false;
         for (unsigned char c : s) {
@@ -69,19 +74,19 @@ namespace validation {
         return hasAlnum;
     }
 
-    inline bool isValidText(const std::string& s) {
+    inline bool isValidText(std::string_view s) {
         std::string t = trim(s);
         return !t.empty() && s.size() <= 80;
     }
 
-    inline bool isValidLogin(const std::string& s) {
+    inline bool isValidLogin(std::string_view s) {
         if (s.size() < 3 || s.size() > 30) return false;
         for (unsigned char c : s)
             if (!(c < 0x80 && (std::isalnum(c) || c == '_'))) return false;
         return true;
     }
 
-    inline std::string foldCase(const std::string& s) {
+    inline std::string foldCase(std::string_view s) {
         std::string t = trim(s), out;
         bool space = false;
         for (std::size_t i = 0; i < t.size(); ++i) {

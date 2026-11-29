@@ -333,7 +333,7 @@ bool MainWindow::ownsOrder(int orderId) const {
 
 QMenu* MainWindow::newMenu(const QString& title) { return new QMenu(title, this); }
 
-void MainWindow::attach(QMenu* rawMenu) {
+void MainWindow::attach(QMenu* rawMenu) const {
     std::unique_ptr<QMenu> menu(rawMenu);
     if (!menu || menu->isEmpty()) return;
     menuBar()->addMenu(menu.release());

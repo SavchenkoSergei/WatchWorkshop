@@ -42,9 +42,9 @@ private:
         MainWindow* win;
         QMenu* menu;
 
-        void add(const QString& title, int who, std::function<void()> action) {
+        void add(const QString& title, int who, const std::function<void()>& action) {
             if (!win->allowed(who)) return;
-            QAction* a = menu->addAction(title);
+            const QAction* a = menu->addAction(title);
             QObject::connect(a, &QAction::triggered, win, [action] { action(); });
         }
 
@@ -55,14 +55,14 @@ private:
         }
 
         void addChoiceSubmenu(const QString& title, const QString& emptyText,
-            const Choices& choices, std::function<void(int)> onSelect) {
+            const Choices& choices, const std::function<void(int)>& onSelect) {
             QMenu* sub = menu->addMenu(title);
             if (choices.isEmpty()) {
                 sub->addAction(emptyText)->setEnabled(false);
                 return;
             }
             for (const Choice& c : choices) {
-                QAction* action = sub->addAction(c.title);
+                const QAction* action = sub->addAction(c.title);
                 int choiceId = c.id;
                 QObject::connect(action, &QAction::triggered, win, [onSelect, choiceId] {
                     onSelect(choiceId);
@@ -158,7 +158,7 @@ private:
     QMenu* newMenu(const QString& title);
     void addMenuAction(QMenu* menu, const QString& title, void (MainWindow::*slot)(), int who,
                        const QKeySequence& shortcut = QKeySequence());
-    void attach(QMenu* menu);
+    void attach(QMenu* menu) const;
     int selectedId(Tab tab) const;                
     Tab currentTab() const;
     bool pick(const QString& title, const Choices& choices, int& id);  
