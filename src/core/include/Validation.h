@@ -3,6 +3,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <algorithm>
 
 namespace validation {
     inline std::string trim(std::string_view s) {
@@ -26,11 +27,13 @@ namespace validation {
     inline bool isValidPhone(std::string_view s) {
         int digits = 0;
         for (std::size_t i = 0; i < s.size(); ++i) {
-            unsigned char c = static_cast<unsigned char>(s[i]);
-            if (std::isdigit(c)) ++digits;
-            else if (c == '+' && i == 0) {}
-            else if (c == ' ' || c == '-' || c == '(' || c == ')') {}
-            else return false;
+            auto c = static_cast<unsigned char>(s[i]);
+            if (std::isdigit(c)) {
+                ++digits;
+            }
+            else if (!((c == '+' && i == 0) || c == ' ' || c == '-' || c == '(' || c == ')')) {
+                return false;
+            }
         }
         return digits >= 7 && digits <= 15;
     }
@@ -56,7 +59,7 @@ namespace validation {
     inline bool isValidEmail(std::string_view s) {
         if (s.empty()) return true;
         std::size_t at = s.find('@');
-        if (at == std::string_view::npos || at == 0 || s.find('@', at + 1) != std::string_view::npos) return false;
+        if (at == std::string_view::npos || at == 0 || std::ranges::find(s.substr(at + 1), '@') != s.end()) return false;
         for (unsigned char c : s)
             if (std::isspace(c)) return false;
         std::size_t dot = s.find('.', at + 1);
@@ -90,7 +93,7 @@ namespace validation {
         std::string t = trim(s), out;
         bool space = false;
         for (std::size_t i = 0; i < t.size(); ++i) {
-            unsigned char c = static_cast<unsigned char>(t[i]);
+            auto c = static_cast<unsigned char>(t[i]);
             if (std::isspace(c)) {
                 if (!space) out += ' ';
                 space = true;
@@ -98,7 +101,7 @@ namespace validation {
             }
             space = false;
             if (c == 0xD0 && i + 1 < t.size()) {
-                unsigned char n = static_cast<unsigned char>(t[i + 1]);
+                auto n = static_cast<unsigned char>(t[i + 1]);
                 if (n >= 0x90 && n <= 0x9F) { out += static_cast<char>(0xD0); out += static_cast<char>(n + 0x20); ++i; continue; }
                 if (n >= 0xA0 && n <= 0xAF) { out += static_cast<char>(0xD1); out += static_cast<char>(n - 0x20); ++i; continue; }
                 if (n == 0x81) { out += static_cast<char>(0xD1); out += static_cast<char>(0x91); ++i; continue; }

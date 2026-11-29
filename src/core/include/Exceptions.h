@@ -1,5 +1,6 @@
 #pragma once
 
+#include <format>
 #include <stdexcept>
 #include <string>
 
@@ -11,7 +12,8 @@ public:
 class InvalidInputException : public WorkshopException {
 public:
     explicit InvalidInputException(const std::string& fieldName)
-        : WorkshopException("Некорректное значение: " + fieldName), fieldName(fieldName) {}
+        : WorkshopException("Некорректное значение: " + fieldName), fieldName(fieldName) {
+    }
     const std::string& getFieldName() const { return fieldName; }
 private:
     std::string fieldName;
@@ -20,8 +22,9 @@ private:
 class ObjectNotFoundException : public WorkshopException {
 public:
     explicit ObjectNotFoundException(int objectId)
-        : WorkshopException("Объект не найден, id = " + std::to_string(objectId)),
-          objectId(objectId) {}
+        : WorkshopException(std::format("Объект не найден, id = {}", objectId)),
+        objectId(objectId) {
+    }
     int getObjectId() const { return objectId; }
 private:
     int objectId;
@@ -30,7 +33,8 @@ private:
 class AccessDeniedException : public WorkshopException {
 public:
     explicit AccessDeniedException(const std::string& action)
-        : WorkshopException("Недостаточно прав: " + action), action(action) {}
+        : WorkshopException("Недостаточно прав: " + action), action(action) {
+    }
     const std::string& getAction() const { return action; }
 private:
     std::string action;
@@ -39,7 +43,8 @@ private:
 class ObjectInUseException : public WorkshopException {
 public:
     explicit ObjectInUseException(const std::string& reason)
-        : WorkshopException("Нельзя удалить: " + reason), reason(reason) {}
+        : WorkshopException("Нельзя удалить: " + reason), reason(reason) {
+    }
     const std::string& getReason() const { return reason; }
 private:
     std::string reason;
@@ -48,7 +53,8 @@ private:
 class OutOfStockException : public WorkshopException {
 public:
     explicit OutOfStockException(const std::string& partName)
-        : WorkshopException("Недостаточно на складе: " + partName), partName(partName) {}
+        : WorkshopException("Недостаточно на складе: " + partName), partName(partName) {
+    }
     const std::string& getPartName() const { return partName; }
 private:
     std::string partName;
@@ -57,7 +63,8 @@ private:
 class FileCorruptedException : public WorkshopException {
 public:
     explicit FileCorruptedException(const std::string& fileName)
-        : WorkshopException("Файл повреждён или недоступен: " + fileName), fileName(fileName) {}
+        : WorkshopException("Файл повреждён или недоступен: " + fileName), fileName(fileName) {
+    }
     const std::string& getFileName() const { return fileName; }
 private:
     std::string fileName;
