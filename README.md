@@ -1,4 +1,4 @@
-# Часовая мастерская (курсовой проект, C++20 + Qt)
+# Часовая мастерская (курсовой проект, C++23 + Qt)
 
 ## Структура
 ```
@@ -19,7 +19,7 @@ cmake -S . -B build
 cmake --build build
 build/workshop_gui 
 ```
-Нужны компилятор с C++20 (GCC 11+, Clang 14+, MSVC 2022) и CMake 3.21+. Для интерфейса — Qt 6 (или Qt 5.15) Widgets.
+Нужны компилятор с C++23 (GCC 11+, Clang 14+, MSVC 2022) и CMake 3.21+. Для интерфейса — Qt 6 (или Qt 5.15) Widgets.
 В Visual Studio проект открывается как папка с CMakeLists.txt. Запускать нужно `workshop_gui.exe`.
 
 ## Вход и роли
