@@ -1,19 +1,19 @@
 #include "Watch.h"
 
-#include <iomanip>
-#include <iostream>
+#include <utility>
 
 #include "Client.h"
 #include "Workshop.h"
 
 Watch::Watch(int id, int clientId, std::string brand, std::string model, std::string serialNumber,
-             std::string mechanismType, std::string defectDescription)
+    std::string mechanismType, std::string defectDescription)
     : id(id), clientId(clientId), brand(std::move(brand)), model(std::move(model)),
-      serialNumber(std::move(serialNumber)), mechanismType(std::move(mechanismType)),
-      defectDescription(std::move(defectDescription)) {}
+    serialNumber(std::move(serialNumber)), mechanismType(std::move(mechanismType)),
+    defectDescription(std::move(defectDescription)) {
+}
 
 const std::vector<std::string>& Watch::mechanismTypes() {
-    static const std::vector<std::string> types = {"кварцевый", "механический", "хронограф"};
+    static const std::vector<std::string> types = { "кварцевый", "механический", "хронограф" };
     return types;
 }
 
@@ -30,16 +30,4 @@ std::strong_ordering Watch::operator<=>(const Watch& other) const {
     if (auto c = brand <=> other.brand; c != 0) return c;
     if (auto c = model <=> other.model; c != 0) return c;
     return serialNumber <=> other.serialNumber;
-}
-
-std::ostream& operator<<(std::ostream& os, const Watch& w) {
-    return os << w.id << ' ' << w.clientId << ' ' << std::quoted(w.brand) << ' '
-              << std::quoted(w.model) << ' ' << std::quoted(w.serialNumber) << ' '
-              << std::quoted(w.mechanismType) << ' ' << std::quoted(w.defectDescription) << '\n';
-}
-
-std::istream& operator>>(std::istream& is, Watch& w) {
-    return is >> w.id >> w.clientId >> std::quoted(w.brand) >> std::quoted(w.model)
-              >> std::quoted(w.serialNumber) >> std::quoted(w.mechanismType)
-              >> std::quoted(w.defectDescription);
 }

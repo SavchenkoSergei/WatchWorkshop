@@ -59,7 +59,7 @@ namespace validation {
     inline bool isValidEmail(std::string_view s) {
         if (s.empty()) return true;
         std::size_t at = s.find('@');
-        if (at == std::string_view::npos || at == 0 || std::ranges::find(s.substr(at + 1), '@') != s.end()) return false;
+        if (at == std::string_view::npos || at == 0 || s.substr(at + 1).contains('@')) return false;
         for (unsigned char c : s)
             if (std::isspace(c)) return false;
         std::size_t dot = s.find('.', at + 1);

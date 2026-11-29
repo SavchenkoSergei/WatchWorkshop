@@ -1,6 +1,7 @@
 #pragma once
 #include <compare>
-#include <iosfwd>
+#include <iomanip>
+#include <iostream>
 #include <string>
 
 class Master {
@@ -18,8 +19,15 @@ public:
 
     bool operator==(const Master& other) const;
     std::strong_ordering operator<=>(const Master& other) const;
-    friend std::ostream& operator<<(std::ostream& os, const Master& m);
-    friend std::istream& operator>>(std::istream& is, Master& m);
+    friend std::ostream& operator<<(std::ostream& os, const Master& m) {
+        return os << m.id << ' ' << std::quoted(m.lastName) << ' ' << std::quoted(m.firstName) << ' '
+            << std::quoted(m.specialization) << ' ' << std::quoted(m.phone) << '\n';
+    }
+
+    friend std::istream& operator>>(std::istream& is, Master& m) {
+        return is >> m.id >> std::quoted(m.lastName) >> std::quoted(m.firstName)
+            >> std::quoted(m.specialization) >> std::quoted(m.phone);
+    }
 
 private:
     int id = 0;

@@ -3,15 +3,16 @@
 #include <iomanip>
 #include <iostream>
 #include <string>
+#include <utility>
 
 enum class Role { Guest = 0, Master, Reception, Admin };
 
 inline std::string roleToString(Role r) {
     switch (r) {
-        case Role::Guest:     return "Гость";
-        case Role::Master:    return "Мастер";
-        case Role::Reception: return "Ресепшен";
-        case Role::Admin:     return "Администратор";
+    case Role::Guest:     return "Гость";
+    case Role::Master:    return "Мастер";
+    case Role::Reception: return "Ресепшен";
+    case Role::Admin:     return "Администратор";
     }
     return "?";
 }
@@ -25,7 +26,7 @@ public:
     void setId(int newId) { id = newId; }
     const std::string& getLogin() const { return login; }
     Role getRole() const { return role; }
-    int getMasterId() const { return masterId; }     
+    int getMasterId() const { return masterId; }
     void setPasswordHash(std::string hash) { passwordHash = std::move(hash); }
 
     bool checkPassword(const std::string& password) const;
@@ -36,7 +37,7 @@ public:
         return os << std::format("{} ", a.id) << std::quoted(a.login)
             << std::format(" {} {} {}\n",
                 a.passwordHash,
-                static_cast<std::underlying_type_t<Role>>(a.role),
+                std::to_underlying(a.role),
                 a.masterId);
     }
 

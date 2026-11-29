@@ -1,9 +1,10 @@
 #pragma once
+#include <array>
+#include <functional>
 #include <QKeySequence>
 #include <QList>
 #include <QMainWindow>
 #include <QMenu>
-#include <functional>
 
 #include "Account.h"
 #include "DialogTypes.h"
@@ -18,7 +19,6 @@ class OrderTableModel;
 class PartTableModel;
 class QLabel;
 class QLineEdit;
-class QMenu;
 class QPushButton;
 class QStackedWidget;
 class QTableView;
@@ -31,8 +31,8 @@ class Order;
 class MainWindow : public QMainWindow {
 public:
     MainWindow(Workshop* workshop, Role role, int accountId, const QString& userName, int masterId,
-               QWidget* parent = nullptr);
-    bool wantsRelogin() const { return relogin; }     
+        QWidget* parent = nullptr);
+    bool wantsRelogin() const { return relogin; }
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -100,8 +100,8 @@ private:
     enum Who { ForGuest = 1, ForMaster = 2, ForReception = 4, ForAdmin = 8 };
     static constexpr int Everyone = ForGuest | ForMaster | ForReception | ForAdmin;
     static constexpr int Staff = ForMaster | ForReception | ForAdmin;
-    static constexpr int FrontDesk = ForReception | ForAdmin;    
-    static constexpr int WorkshopStaff = ForMaster | ForAdmin;      
+    static constexpr int FrontDesk = ForReception | ForAdmin;
+    static constexpr int WorkshopStaff = ForMaster | ForAdmin;
     static constexpr int AdminOnly = ForAdmin;
 
     void onAddClient();
@@ -136,7 +136,7 @@ private:
     void applyMaster(int orderId, int masterId);
     void applyUsedPart(int orderId, int partId);
     void showContextMenu(Tab tab, const QPoint& pos);
-    void showDetails(Tab tab);                          
+    void showDetails(Tab tab);
     QString orderDetails(int orderId) const;
     QString watchDetails(int watchId) const;
 
@@ -146,33 +146,33 @@ private:
     void createShortcuts();
     void setPage(Tab tab);
     void updateAddButton();
-    void updateSummary();                              
+    void updateSummary();
     bool pageVisible(Tab tab) const;
     int addPermission(Tab tab) const;
     QWidget* makeCard(const QString& tone, const QString& caption, QLabel*& valueLabel);
     QTableView* addTable(QAbstractItemModel* model, Tab tab);
-    void fitColumns(Tab tab);                          
+    void fitColumns(Tab tab);
 
     bool allowed(int who) const;
-    bool ownsOrder(int orderId) const;                  
+    bool ownsOrder(int orderId) const;
     QMenu* newMenu(const QString& title);
-    void addMenuAction(QMenu* menu, const QString& title, void (MainWindow::*slot)(), int who,
-                       const QKeySequence& shortcut = QKeySequence());
+    void addMenuAction(QMenu* menu, const QString& title, void (MainWindow::* slot)(), int who,
+        const QKeySequence& shortcut = QKeySequence());
     void attach(QMenu* menu) const;
-    int selectedId(Tab tab) const;                
+    int selectedId(Tab tab) const;
     Tab currentTab() const;
-    bool pick(const QString& title, const Choices& choices, int& id);  
+    bool pick(const QString& title, const Choices& choices, int& id);
     Choices clientChoices() const;
-    Choices watchChoices(bool freeOnly = false) const;     
+    Choices watchChoices(bool freeOnly = false) const;
     Choices masterChoices() const;
     Choices partChoices() const;
-    Choices orderChoices(bool ownOnly = false) const;       
+    Choices orderChoices(bool ownOnly = false) const;
     Choices accountChoices() const;
     void refreshTab(Tab tab);
     void refreshAll();
 
     template <typename F>
-    void guarded(F&& action);                        
+    void guarded(F&& action);
 
     Workshop* workshop;
     Role role;
@@ -182,16 +182,16 @@ private:
     bool relogin = false;
     bool darkTheme = false;
     bool autoResizing = false;
-    bool userSized[6] = {false, false, false, false, false, false};
-    QString lastDate;                             
+    std::array<bool, 6> userSized{ false, false, false, false, false, false };
+    QString lastDate;
     QStackedWidget* pages;
     QLabel* titleLabel;
     QLineEdit* searchEdit;
     QPushButton* addButton;
     QPushButton* takeButton;
     QWidget* cardsBar;
-    QLabel* cardValues[4];
-    QPushButton* navButtons[6];
+    std::array<QLabel*, 4> cardValues{};
+    std::array<QPushButton*, 6> navButtons{};
     QTimer* timer;
     ClientTableModel* clientModel;
     WatchTableModel* watchModel;
@@ -199,6 +199,6 @@ private:
     PartTableModel* partModel;
     MasterTableModel* masterModel;
     LogTableModel* logModel;
-    SortProxy* proxies[6];
-    QTableView* tables[6];
+    std::array<SortProxy*, 6> proxies{};
+    std::array<QTableView*, 6> tables{};
 };

@@ -1,17 +1,19 @@
 #pragma once
 #include <cstddef>
-#include <iosfwd>
+#include <iomanip>
+#include <iostream>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "Client.h"
+#include "Master.h"
 #include "OrderStatus.h"
+#include "Part.h"
 #include "Service.h"
+#include "Watch.h"
 
-class Client;
-class Watch;
-class Master;
-class Part;
 class Workshop;
 
 struct OrderLinks {
@@ -25,7 +27,7 @@ class Order {
 public:
     Order() = default;
     Order(int id, Client* client, Watch* watch, Master* master,
-          std::shared_ptr<Service> service, std::string acceptDate);
+        std::shared_ptr<Service> service, std::string acceptDate);
 
     int getId() const { return id; }
     Client* getClient() const { return client; }
@@ -34,32 +36,73 @@ public:
     const std::vector<std::shared_ptr<Service>>& getServices() const { return services; }
     OrderStatus getStatus() const { return status; }
     const std::string& getAcceptDate() const { return acceptDate; }
-    const std::string& getIssueDate() const { return issueDate; }     
+    const std::string& getIssueDate() const { return issueDate; }
     const std::vector<Part*>& getUsedParts() const { return usedParts; }
 
     void setStatus(OrderStatus newStatus) { status = newStatus; }
     void setIssueDate(std::string date) { issueDate = std::move(date); }
     void assignMaster(Master* m) { master = m; }
     void addService(std::shared_ptr<Service> service);
-    void removeService(std::size_t index);   
+    void removeService(std::size_t index);
     void addUsedPart(Part* part) { usedParts.push_back(part); }
-    void removeUsedPart(Part* part);       
-
+    void removeUsedPart(Part* part);
 
     int maxComplexity() const;
     bool isComplex() const { return maxComplexity() >= complexThreshold; }
     static constexpr int complexThreshold = 4;
 
-    double totalCost() const;             
-    int deadlineDays() const;             
-    std::string plannedDate() const;      
-    int daysLeft(const std::string& today) const;  
+    double totalCost() const;
+    int deadlineDays() const;
+    std::string plannedDate() const;
+    int daysLeft(const std::string& today) const;
 
     void resolveLinks(Workshop& w);
 
     bool operator==(const Order& other) const { return id == other.id; }
-    friend std::ostream& operator<<(std::ostream& os, const Order& o);
-    friend std::istream& operator>>(std::istream& is, Order& o);
+
+    friend std::ostream& operator<<(std::ostream& os, const Order& o) {
+        os << o.id << ' ' << (o.client ? o.client->getId() : o.links.clientId) << ' '
+            << (o.watch ? o.watch->getId() : o.links.watchId) << ' '
+            << (o.master ? o.master->getId() : 0) << ' ' << std::quoted(o.acceptDate) << ' '
+            << std::quoted(o.issueDate) << ' ' << std::to_underlying(o.status) << ' ' << o.services.size() << ' ';
+        for (const auto& s : o.services) s->write(os);
+        os << o.usedParts.size();
+        for (const Part* p : o.usedParts) os << ' ' << p->getId();
+        return os << '\n';
+    }
+
+    friend std::istream& operator>>(std::istream& is, Order& o) {
+        int st = 0;
+        std::size_t n = 0;
+        if (!(is >> o.id >> o.links.clientId >> o.links.watchId >> o.links.masterId
+            >> std::quoted(o.acceptDate) >> std::quoted(o.issueDate) >> st >> n)) return is;
+        if (st < 0 || st > std::to_underlying(OrderStatus::Issued)) {
+            is.setstate(std::ios::failbit);
+            return is;
+        }
+        if (n > 1000) {
+            is.setstate(std::ios::failbit);
+            return is;
+        }
+        o.status = static_cast<OrderStatus>(st);
+        o.services.clear();
+        for (std::size_t i = 0; i < n; ++i) {
+            auto s = Service::read(is);
+            if (!s) {
+                is.setstate(std::ios::failbit);
+                return is;
+            }
+            o.services.push_back(std::move(s));
+        }
+        if (!(is >> n)) return is;
+        if (n > 100000) {
+            is.setstate(std::ios::failbit);
+            return is;
+        }
+        o.links.partIds.assign(n, 0);
+        for (int& id : o.links.partIds) is >> id;
+        return is;
+    }
 
 private:
     int id = 0;

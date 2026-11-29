@@ -1,6 +1,8 @@
 #pragma once
 #include <compare>
-#include <iosfwd>
+#include <iomanip>
+#include <istream>
+#include <ostream>
 #include <string>
 #include <vector>
 
@@ -11,7 +13,7 @@ class Watch {
 public:
     Watch() = default;
     Watch(int id, int clientId, std::string brand, std::string model, std::string serialNumber,
-          std::string mechanismType, std::string defectDescription);
+        std::string mechanismType, std::string defectDescription);
 
     int getId() const { return id; }
     void setId(int newId) { id = newId; }
@@ -30,8 +32,17 @@ public:
 
     bool operator==(const Watch& other) const;
     std::strong_ordering operator<=>(const Watch& other) const;
-    friend std::ostream& operator<<(std::ostream& os, const Watch& w);
-    friend std::istream& operator>>(std::istream& is, Watch& w);
+    friend std::ostream& operator<<(std::ostream& os, const Watch& w) {
+        return os << w.id << ' ' << w.clientId << ' ' << std::quoted(w.brand) << ' '
+            << std::quoted(w.model) << ' ' << std::quoted(w.serialNumber) << ' '
+            << std::quoted(w.mechanismType) << ' ' << std::quoted(w.defectDescription) << '\n';
+    }
+
+    friend std::istream& operator>>(std::istream& is, Watch& w) {
+        return is >> w.id >> w.clientId >> std::quoted(w.brand) >> std::quoted(w.model)
+            >> std::quoted(w.serialNumber) >> std::quoted(w.mechanismType)
+            >> std::quoted(w.defectDescription);
+    }
 
 private:
     int id = 0;

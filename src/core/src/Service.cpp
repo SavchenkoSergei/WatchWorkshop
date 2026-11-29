@@ -1,9 +1,8 @@
 #include "Service.h"
 
-#include <format>
 #include <iomanip>
 #include <iostream>
-#include <sstream>
+#include <print>
 #include <utility>
 
 #include "ChronographRepairService.h"
@@ -19,7 +18,7 @@ Service::Service(std::string name, double baseCost, int complexity)
 }
 
 void Service::writeCommon(std::ostream& os, const char* typeTag) const {
-    os << std::format("{} \"{}\" {:.10g} {} ", typeTag, name_, baseCost_, complexity_);
+    std::print(os, "{} {:?} {:.10g} {} ", typeTag, name_, baseCost_, complexity_);
 }
 
 std::shared_ptr<Service> Service::read(std::istream& is) {

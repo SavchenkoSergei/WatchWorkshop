@@ -1,5 +1,7 @@
 #pragma once
-#include <iosfwd>
+#include <iomanip>
+#include <iostream>
+#include <utility>
 #include <string>
 
 #include "Account.h"
@@ -18,8 +20,20 @@ public:
     const std::string& getDetails() const { return details; }
 
     bool operator==(const LogEntry& other) const { return id == other.id; }
-    friend std::ostream& operator<<(std::ostream& os, const LogEntry& e);
-    friend std::istream& operator>>(std::istream& is, LogEntry& e);
+    friend std::ostream& operator<<(std::ostream& os, const LogEntry& e) {
+        return os << e.id << ' ' << std::quoted(e.time) << ' ' << std::quoted(e.login) << ' '
+            << std::to_underlying(e.role) << ' ' << std::quoted(e.action) << ' '
+            << std::quoted(e.details) << '\n';
+    }
+
+    friend std::istream& operator>>(std::istream& is, LogEntry& e) {
+        int r = 0;
+        is >> e.id >> std::quoted(e.time) >> std::quoted(e.login) >> r >> std::quoted(e.action)
+            >> std::quoted(e.details);
+        if (r < 0 || r > 3) is.setstate(std::ios::failbit);
+        e.role = static_cast<Role>(r);
+        return is;
+    }
 
 private:
     int id = 0;

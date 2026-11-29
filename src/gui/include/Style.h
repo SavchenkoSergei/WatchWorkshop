@@ -1,9 +1,12 @@
 #pragma once
 
+#include <array>
+#include <string_view>
+
 #include <QApplication>
 #include <QString>
 
-static const char* const kStyleTemplate = R"QSS(
+inline constexpr std::string_view kStyleTemplate = R"QSS(
 QMainWindow, QDialog { background: @bg@; }
 QWidget { font-size: 13px; color: @text@; }
 QMenuBar { background: @panel@; border-bottom: 1px solid @line@; }
@@ -80,9 +83,15 @@ QDialog QPushButton:default { background: #3498db; color: white; border: none; }
 QToolTip { background: @sidebar@; color: white; border: none; padding: 4px; }
 )QSS";
 
-inline QString buildStyle(bool dark) {
-    struct Color { const char* key; const char* light; const char* dark; };
-    static const Color colors[] = {
+namespace style_detail {
+
+    struct ColorEntry {
+        std::string_view key;
+        std::string_view light;
+        std::string_view dark;
+    };
+
+    inline constexpr std::array<ColorEntry, 17> kColors{ {
         {"@bg@", "#f3f5f8", "#1e232b"},
         {"@panel@", "#ffffff", "#262c36"},
         {"@text@", "#2c3e50", "#e3e8ee"},
@@ -100,10 +109,22 @@ inline QString buildStyle(bool dark) {
         {"@navChecked@", "#3a4657", "#2a323d"},
         {"@arrowUp@", ":/resources/arrow_up_dark.png", ":/resources/arrow_up_light.png"},
         {"@arrowDown@", ":/resources/arrow_down_dark.png", ":/resources/arrow_down_light.png"},
-    };
-    QString qss = QString::fromUtf8(kStyleTemplate);
-    for (const Color& c : colors) qss.replace(QString(c.key), QString(dark ? c.dark : c.light));
+    } };
+
+}  
+
+inline QString buildStyle(bool dark) {
+    QString qss = QString::fromUtf8(kStyleTemplate.data(), static_cast<qsizetype>(kStyleTemplate.size()));
+    for (const auto& entry : style_detail::kColors) {
+        const std::string_view value = dark ? entry.dark : entry.light;
+        qss.replace(QString::fromUtf8(entry.key.data(), static_cast<qsizetype>(entry.key.size())),
+            QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size())));
+    }
     return qss;
 }
 
-inline void applyTheme(bool dark) { qApp->setStyleSheet(buildStyle(dark)); }
+inline void applyTheme(bool dark) {
+    if (qApp) {
+        qApp->setStyleSheet(buildStyle(dark));
+    }
+}

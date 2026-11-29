@@ -1,8 +1,7 @@
 #include "Order.h"
 
 #include <algorithm>
-#include <iomanip>
-#include <iostream>
+#include <utility>
 
 #include "Client.h"
 #include "Dates.h"
@@ -13,7 +12,7 @@
 #include "Workshop.h"
 
 Order::Order(int id, Client* client, Watch* watch, Master* master,
-             std::shared_ptr<Service> service, std::string acceptDate)
+    std::shared_ptr<Service> service, std::string acceptDate)
     : id(id), client(client), watch(watch), master(master), acceptDate(std::move(acceptDate)) {
     addService(std::move(service));
 }
@@ -43,7 +42,7 @@ int Order::maxComplexity() const {
 
 double Order::totalCost() const {
     double sum = 0;
-    for (const auto& s : services) sum += s->calculateCost();  
+    for (const auto& s : services) sum += s->calculateCost();
     for (const Part* p : usedParts) sum += p->getPrice();
     return sum;
 }
@@ -62,52 +61,8 @@ int Order::daysLeft(const std::string& today) const {
 
 void Order::resolveLinks(Workshop& w) {
     client = &w.clients.findById(links.clientId);
-    watch  = &w.watches.findById(links.watchId);
+    watch = &w.watches.findById(links.watchId);
     master = links.masterId != 0 ? &w.masters.findById(links.masterId) : nullptr;
     usedParts.clear();
     for (int partId : links.partIds) usedParts.push_back(&w.parts.findById(partId));
-}
-
-std::ostream& operator<<(std::ostream& os, const Order& o) {
-    os << o.id << ' ' << (o.client ? o.client->getId() : o.links.clientId) << ' '
-       << (o.watch ? o.watch->getId() : o.links.watchId) << ' '
-       << (o.master ? o.master->getId() : 0) << ' ' << std::quoted(o.acceptDate) << ' '
-       << std::quoted(o.issueDate) << ' ' << static_cast<int>(o.status) << ' ' << o.services.size() << ' ';
-    for (const auto& s : o.services) s->write(os);
-    os << o.usedParts.size();
-    for (const Part* p : o.usedParts) os << ' ' << p->getId();
-    return os << '\n';
-}
-
-std::istream& operator>>(std::istream& is, Order& o) {
-    int st = 0;
-    std::size_t n = 0;
-    if (!(is >> o.id >> o.links.clientId >> o.links.watchId >> o.links.masterId
-             >> std::quoted(o.acceptDate) >> std::quoted(o.issueDate) >> st >> n)) return is;
-    if (st < 0 || st > static_cast<int>(OrderStatus::Issued)) {
-        is.setstate(std::ios::failbit);
-        return is;
-    }
-    if (n > 1000) {                      
-        is.setstate(std::ios::failbit);
-        return is;
-    }
-    o.status = static_cast<OrderStatus>(st);
-    o.services.clear();
-    for (std::size_t i = 0; i < n; ++i) {
-        auto s = Service::read(is);
-        if (!s) {
-            is.setstate(std::ios::failbit);
-            return is;
-        }
-        o.services.push_back(std::move(s));
-    }
-    if (!(is >> n)) return is;
-    if (n > 100000) {
-        is.setstate(std::ios::failbit);
-        return is;
-    }
-    o.links.partIds.assign(n, 0);
-    for (int& id : o.links.partIds) is >> id;
-    return is;
 }

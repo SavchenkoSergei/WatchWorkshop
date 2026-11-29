@@ -1,7 +1,8 @@
 #pragma once
 #include <compare>
-#include <iosfwd>
 #include <string>
+#include <iomanip>
+#include <iostream>
 
 class Client {
 public:
@@ -17,8 +18,15 @@ public:
 
     bool operator==(const Client& other) const;
     std::strong_ordering operator<=>(const Client& other) const;
-    friend std::ostream& operator<<(std::ostream& os, const Client& c);
-    friend std::istream& operator>>(std::istream& is, Client& c);
+    friend std::ostream& operator<<(std::ostream& os, const Client& c) {
+        return os << c.id << ' ' << std::quoted(c.lastName) << ' ' << std::quoted(c.firstName) << ' '
+            << std::quoted(c.phone) << ' ' << std::quoted(c.email) << '\n';
+    }
+
+    friend std::istream& operator>>(std::istream& is, Client& c) {
+        return is >> c.id >> std::quoted(c.lastName) >> std::quoted(c.firstName)
+            >> std::quoted(c.phone) >> std::quoted(c.email);
+    }
 
 private:
     int id = 0;

@@ -51,8 +51,9 @@ std::string lowerAscii(std::string s) {
     return s;
 }
 bool containsAny(const std::string& text, const std::vector<std::string>& words) {
-    return std::any_of(words.begin(), words.end(),
-                       [&](const std::string& w) { return text.find(w) != std::string::npos; });
+    return std::ranges::any_of(words, [&text](const std::string& w) {
+        return text.contains(w);
+        });
 }
 } 
 
