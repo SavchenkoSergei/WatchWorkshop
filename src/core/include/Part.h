@@ -17,8 +17,8 @@ public:
     int getQuantity() const { return quantity; }
     double getPrice() const { return price; }
 
-    void addStock(int qty);   
-    void writeOff(int qty);   
+    void addStock(int qty);
+    void writeOff(int qty);
 
     bool operator==(const Part& other) const;
     std::strong_ordering operator<=>(const Part& other) const;
@@ -33,7 +33,8 @@ public:
 
 private:
     int id = 0;
-    std::string name, category;
+    std::string name;
+    std::string category;
     int quantity = 0;
     double price = 0;
 };

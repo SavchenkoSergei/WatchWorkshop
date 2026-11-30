@@ -14,6 +14,7 @@ QVariant MasterTableModel::data(const QModelIndex& index, int role) const {
         case 2: return QString::fromStdString(m.getFirstName());
         case 3: return QString::fromStdString(m.getSpecialization());
         case 4: return QString::fromStdString(m.getPhone());
+        default: return {};
     }
     return {};
 }

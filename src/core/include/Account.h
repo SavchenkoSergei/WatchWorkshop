@@ -9,10 +9,11 @@ enum class Role { Guest = 0, Master, Reception, Admin };
 
 inline std::string roleToString(Role r) {
     switch (r) {
-    case Role::Guest:     return "Гость";
-    case Role::Master:    return "Мастер";
-    case Role::Reception: return "Ресепшен";
-    case Role::Admin:     return "Администратор";
+        using enum Role;
+    case Guest:     return "Гость";
+    case Master:    return "Мастер";
+    case Reception: return "Ресепшен";
+    case Admin:     return "Администратор";
     }
     return "?";
 }
@@ -51,7 +52,8 @@ public:
 
 private:
     int id = 0;
-    std::string login, passwordHash;
+    std::string login;
+    std::string passwordHash;
     Role role = Role::Master;
     int masterId = 0;
 };

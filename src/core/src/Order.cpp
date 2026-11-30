@@ -29,7 +29,7 @@ void Order::removeService(std::size_t index) {
 }
 
 void Order::removeUsedPart(Part* part) {
-    auto it = std::find(usedParts.begin(), usedParts.end(), part);
+    auto it = std::ranges::find(usedParts, part);
     if (it == usedParts.end()) throw ObjectNotFoundException(part ? part->getId() : 0);
     usedParts.erase(it);
 }

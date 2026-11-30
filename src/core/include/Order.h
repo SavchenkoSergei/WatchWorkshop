@@ -3,6 +3,7 @@
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -37,7 +38,7 @@ public:
     OrderStatus getStatus() const { return status; }
     const std::string& getAcceptDate() const { return acceptDate; }
     const std::string& getIssueDate() const { return issueDate; }
-    const std::vector<Part*>& getUsedParts() const { return usedParts; }
+    std::span<const Part* const> getUsedParts() const { return usedParts; }
 
     void setStatus(OrderStatus newStatus) { status = newStatus; }
     void setIssueDate(std::string date) { issueDate = std::move(date); }

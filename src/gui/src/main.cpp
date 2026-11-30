@@ -11,23 +11,22 @@
 
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
-    app.setStyle("Fusion");              
+    QApplication::setStyle("Fusion");
     applyTheme(QSettings("WatchWorkshop", "WatchWorkshop").value("darkTheme", false).toBool());
 
     Workshop workshop((QCoreApplication::applicationDirPath() + "/data").toStdString());
     try {
         workshop.loadAll();
-    } catch (const WorkshopException& e) {
+    }
+    catch (const WorkshopException& e) {
         QMessageBox::warning(nullptr, "Загрузка данных",
             QString::fromUtf8(e.what()) +
             "\nФайлы данных переименованы в *.bak. Программа продолжит работу с пустыми данными.");
     }
-    workshop.ensureDefaultAccount();       
+    workshop.ensureDefaultAccount();
 
-    while (true) {
-        LoginDialog login;
-        if (login.exec() != QDialog::Accepted) break;
-
+    LoginDialog login;
+    while (login.exec() == QDialog::Accepted) {
         Role role = Role::Guest;
         int accountId = 0;
         int masterId = 0;
@@ -35,12 +34,13 @@ int main(int argc, char* argv[]) {
         if (!login.isGuest()) {
             try {
                 Account account = workshop.login(login.getLogin().toStdString(),
-                                                 login.getPassword().toStdString());
+                    login.getPassword().toStdString());
                 role = account.getRole();
                 accountId = account.getId();
-                masterId = account.getMasterId();         
+                masterId = account.getMasterId();
                 name = login.getLogin();
-            } catch (const WorkshopException& e) {
+            }
+            catch (const WorkshopException& e) {
                 QMessageBox::warning(nullptr, "Вход", QString::fromUtf8(e.what()));
                 continue;
             }
@@ -49,7 +49,7 @@ int main(int argc, char* argv[]) {
         workshop.setActor(role == Role::Guest ? "гость" : name.toStdString(), role, masterId);
         MainWindow window(&workshop, role, accountId, name, masterId);
         window.show();
-        app.exec();
+        QApplication::exec();
         if (!window.wantsRelogin()) break;
     }
     return 0;

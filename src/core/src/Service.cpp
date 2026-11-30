@@ -22,13 +22,15 @@ void Service::writeCommon(std::ostream& os, const char* typeTag) const {
 }
 
 std::shared_ptr<Service> Service::read(std::istream& is) {
-    std::string tag, name;
-    double base = 0, extra = 0;
+    std::string tag;
+    std::string name;
+    double base = 0;
+    double extra = 0;
     int cx = 0;
     if (!(is >> tag >> std::quoted(name) >> base >> cx >> extra)) return nullptr;
     try {
-        if (tag == "quartz")     return std::make_shared<QuartzRepairService>(name, base, cx);
-        if (tag == "mechanical") return std::make_shared<MechanicalRepairService>(name, base, cx, static_cast<int>(extra));
+        if (tag == "quartz")      return std::make_shared<QuartzRepairService>(name, base, cx);
+        if (tag == "mechanical")  return std::make_shared<MechanicalRepairService>(name, base, cx, static_cast<int>(extra));
         if (tag == "chronograph") return std::make_shared<ChronographRepairService>(name, base, cx, static_cast<int>(extra));
     }
     catch (const InvalidInputException&) {

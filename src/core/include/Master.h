@@ -31,5 +31,8 @@ public:
 
 private:
     int id = 0;
-    std::string lastName, firstName, specialization, phone;
+    std::string lastName;
+    std::string firstName;
+    std::string specialization;
+    std::string phone;
 };

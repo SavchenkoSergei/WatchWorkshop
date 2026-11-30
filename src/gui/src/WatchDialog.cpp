@@ -11,27 +11,29 @@
 #include "Validation.h"
 
 WatchDialog::WatchDialog(const Choices& clients, QWidget* parent, const Watch* existing,
-                         int preselectedClientId)
+    int preselectedClientId)
     : QDialog(parent) {
     setWindowTitle(existing ? "Редактирование часов" : "Приём часов в ремонт");
     clientBox = new QComboBox(this);
     for (const Choice& c : clients) clientBox->addItem(c.title, c.id);
     if (!existing && preselectedClientId != 0) {
-        int index = clientBox->findData(preselectedClientId);
-        if (index >= 0) clientBox->setCurrentIndex(index);
+        if (int index = clientBox->findData(preselectedClientId); index >= 0) {
+            clientBox->setCurrentIndex(index);
+        }
     }
     brandEdit = new QLineEdit(this);
     modelEdit = new QLineEdit(this);
     serialEdit = new QLineEdit(this);
     mechanismBox = new QComboBox(this);
-    for (const std::string& type : Watch::mechanismTypes())      
+    for (const std::string& type : Watch::mechanismTypes())
         mechanismBox->addItem(QString::fromStdString(type));
     defectEdit = new QPlainTextEdit(this);
     defectEdit->setFixedHeight(70);
 
     if (existing) {
-        int index = clientBox->findData(existing->getClientId());
-        if (index >= 0) clientBox->setCurrentIndex(index);
+        if (int index = clientBox->findData(existing->getClientId()); index >= 0) {
+            clientBox->setCurrentIndex(index);
+        }
         brandEdit->setText(QString::fromStdString(existing->getBrand()));
         modelEdit->setText(QString::fromStdString(existing->getModel()));
         serialEdit->setText(QString::fromStdString(existing->getSerialNumber()));
@@ -65,15 +67,16 @@ void WatchDialog::accept() {
     try {
         validate();
         QDialog::accept();
-    } catch (const InvalidInputException& e) {
+    }
+    catch (const InvalidInputException& e) {
         QMessageBox::warning(this, "Ошибка ввода", QString::fromUtf8(e.what()));
     }
 }
 
 Watch WatchDialog::getWatch() const {
     return Watch(0, clientBox->currentData().toInt(), brandEdit->text().trimmed().toStdString(),
-                 modelEdit->text().trimmed().toStdString(),
-                 serialEdit->text().trimmed().toStdString(),
-                 mechanismBox->currentText().trimmed().toStdString(),
-                 defectEdit->toPlainText().trimmed().toStdString());
+        modelEdit->text().trimmed().toStdString(),
+        serialEdit->text().trimmed().toStdString(),
+        mechanismBox->currentText().trimmed().toStdString(),
+        defectEdit->toPlainText().trimmed().toStdString());
 }

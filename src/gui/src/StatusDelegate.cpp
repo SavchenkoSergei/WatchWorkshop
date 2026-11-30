@@ -9,13 +9,13 @@
 StatusDelegate::StatusDelegate(QObject* parent) : QStyledItemDelegate(parent) {}
 
 void StatusDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option,
-                           const QModelIndex& index) const {
+    const QModelIndex& index) const {
     QStyleOptionViewItem opt = option;
     initStyleOption(&opt, index);
     QString text = opt.text;
     opt.text.clear();
     const QWidget* widget = option.widget;
-    QStyle* style = widget ? widget->style() : QApplication::style();
+    const QStyle* style = widget ? widget->style() : QApplication::style();
     style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, widget);
 
     QColor color = index.data(Qt::UserRole).value<QColor>();

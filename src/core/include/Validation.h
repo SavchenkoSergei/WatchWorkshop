@@ -1,13 +1,14 @@
 #pragma once
+#include <algorithm>
 #include <cctype>
 #include <format>
 #include <string>
 #include <string_view>
-#include <algorithm>
 
 namespace validation {
     inline std::string trim(std::string_view s) {
-        std::size_t b = 0, e = s.size();
+        std::size_t b = 0;
+        std::size_t e = s.size();
         while (b < e && std::isspace(static_cast<unsigned char>(s[b]))) ++b;
         while (e > b && std::isspace(static_cast<unsigned char>(s[e - 1]))) --e;
         return std::string(s.substr(b, e - b));
@@ -84,29 +85,33 @@ namespace validation {
 
     inline bool isValidLogin(std::string_view s) {
         if (s.size() < 3 || s.size() > 30) return false;
-        for (unsigned char c : s)
-            if (!(c < 0x80 && (std::isalnum(c) || c == '_'))) return false;
-        return true;
+        return std::ranges::all_of(s, [](unsigned char c) {
+            return c < 0x80 && (std::isalnum(c) || c == '_');
+            });
     }
 
     inline std::string foldCase(std::string_view s) {
-        std::string t = trim(s), out;
+        std::string t = trim(s);
+        std::string out;
         bool space = false;
-        for (std::size_t i = 0; i < t.size(); ++i) {
+        std::size_t i = 0;
+        while (i < t.size()) {
             auto c = static_cast<unsigned char>(t[i]);
             if (std::isspace(c)) {
                 if (!space) out += ' ';
                 space = true;
+                ++i;
                 continue;
             }
             space = false;
             if (c == 0xD0 && i + 1 < t.size()) {
                 auto n = static_cast<unsigned char>(t[i + 1]);
-                if (n >= 0x90 && n <= 0x9F) { out += static_cast<char>(0xD0); out += static_cast<char>(n + 0x20); ++i; continue; }
-                if (n >= 0xA0 && n <= 0xAF) { out += static_cast<char>(0xD1); out += static_cast<char>(n - 0x20); ++i; continue; }
-                if (n == 0x81) { out += static_cast<char>(0xD1); out += static_cast<char>(0x91); ++i; continue; }
+                if (n >= 0x90 && n <= 0x9F) { out += static_cast<char>(0xD0); out += static_cast<char>(n + 0x20); i += 2; continue; }
+                if (n >= 0xA0 && n <= 0xAF) { out += static_cast<char>(0xD1); out += static_cast<char>(n - 0x20); i += 2; continue; }
+                if (n == 0x81) { out += static_cast<char>(0xD1); out += static_cast<char>(0x91); i += 2; continue; }
             }
             out += static_cast<char>(c < 0x80 ? std::tolower(c) : c);
+            ++i;
         }
         return out;
     }

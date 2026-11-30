@@ -19,6 +19,7 @@ QVariant WatchTableModel::data(const QModelIndex& index, int role) const {
         case 4: return QString::fromStdString(w.getSerialNumber());
         case 5: return QString::fromStdString(w.getMechanismType());
         case 6: return QString::fromStdString(w.getDefectDescription());
+        default: return {};
     }
     return {};
 }

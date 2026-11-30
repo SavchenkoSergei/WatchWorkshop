@@ -48,5 +48,9 @@ private:
     int id = 0;
     int clientId = 0;
     Client* client = nullptr;
-    std::string brand, model, serialNumber, mechanismType, defectDescription;
+    std::string brand;
+    std::string model;
+    std::string serialNumber;
+    std::string mechanismType;
+    std::string defectDescription;
 };

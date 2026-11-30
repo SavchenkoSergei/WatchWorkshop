@@ -72,7 +72,8 @@ namespace dates {
     }
 
     inline int daysBetween(const std::string& from, const std::string& to) {
-        auto a = parse(from), b = parse(to);
+        auto a = parse(from);
+        auto b = parse(to);
         if (!a || !b) return 0;
         return static_cast<int>((*b - *a).count());
     }

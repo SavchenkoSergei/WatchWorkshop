@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <iterator>
 #include <list>
+#include <numeric>
 #include <utility>
 #include <vector>
 
@@ -11,7 +12,7 @@ namespace algo {
     template <typename T, typename Cmp>
     void mergeSortRange(std::vector<T>& v, std::size_t lo, std::size_t hi, Cmp& cmp) {
         if (hi - lo < 2) return;
-        const std::size_t mid = lo + (hi - lo) / 2;
+        const std::size_t mid = std::midpoint(lo, hi);
         mergeSortRange(v, lo, mid, cmp);
         mergeSortRange(v, mid, hi, cmp);
 
@@ -29,7 +30,7 @@ namespace algo {
         }
         while (i < mid) tmp.push_back(std::move(v[i++]));
         while (j < hi)  tmp.push_back(std::move(v[j++]));
-        std::move(tmp.begin(), tmp.end(), v.begin() + static_cast<std::ptrdiff_t>(lo));
+        std::ranges::move(tmp, v.begin() + static_cast<std::ptrdiff_t>(lo));
     }
 
     template <typename T, typename Cmp>
@@ -59,4 +60,4 @@ namespace algo {
         lst.splice(lst.end(), right);
     }
 
-}  // namespace algo
+}

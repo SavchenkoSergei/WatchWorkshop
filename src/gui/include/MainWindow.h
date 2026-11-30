@@ -156,8 +156,8 @@ private:
     bool allowed(int who) const;
     bool ownsOrder(int orderId) const;
     QMenu* newMenu(const QString& title);
-    void addMenuAction(QMenu* menu, const QString& title, void (MainWindow::* slot)(), int who,
-        const QKeySequence& shortcut = QKeySequence());
+    void addMenuAction(QMenu* menu, const QString& title, const std::function<void()>& actionSlot,
+        int who, const QKeySequence& shortcut = QKeySequence()) const;
     void attach(QMenu* menu) const;
     int selectedId(Tab tab) const;
     Tab currentTab() const;

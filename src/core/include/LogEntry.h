@@ -1,8 +1,8 @@
 #pragma once
 #include <iomanip>
 #include <iostream>
-#include <utility>
 #include <string>
+#include <utility>
 
 #include "Account.h"
 
@@ -10,7 +10,7 @@ class LogEntry {
 public:
     LogEntry() = default;
     LogEntry(int id, std::string time, std::string login, Role role, std::string action,
-             std::string details);
+        std::string details);
 
     int getId() const { return id; }
     const std::string& getTime() const { return time; }
@@ -37,7 +37,9 @@ public:
 
 private:
     int id = 0;
-    std::string time, login;
+    std::string time;
+    std::string login;
     Role role = Role::Admin;
-    std::string action, details;
+    std::string action;
+    std::string details;
 };

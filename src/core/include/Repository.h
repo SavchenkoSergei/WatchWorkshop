@@ -13,7 +13,7 @@
 template <typename T, typename Container = std::vector<T>>
 class Repository {
 public:
-    using iterator       = typename Container::iterator;
+    using iterator = typename Container::iterator;
     using const_iterator = typename Container::const_iterator;
 
     void add(const T& item) {
@@ -43,9 +43,9 @@ public:
     }
 
     template <typename Pred>
-    iterator findIf(Pred pred) { return std::find_if(items.begin(), items.end(), pred); }
+    iterator findIf(Pred pred) { return std::ranges::find_if(items, pred); }
     template <typename Pred>
-    const_iterator findIf(Pred pred) const { return std::find_if(items.begin(), items.end(), pred); }
+    const_iterator findIf(Pred pred) const { return std::ranges::find_if(items, pred); }
 
     template <typename Cmp>
     void sortBy(Cmp cmp) { algo::mergeSort(items, cmp); }
@@ -80,8 +80,8 @@ public:
 
 private:
     void ensureUnique(int id) const {
-        bool exists = std::any_of(items.begin(), items.end(),
-                                  [id](const T& x) { return x.getId() == id; });
+        bool exists = std::ranges::any_of(items,
+            [id](const T& x) { return x.getId() == id; });
         if (exists) throw InvalidInputException("id");
     }
 
