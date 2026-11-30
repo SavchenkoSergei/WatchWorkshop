@@ -39,6 +39,8 @@ public:
     const std::string& getAcceptDate() const { return acceptDate; }
     const std::string& getIssueDate() const { return issueDate; }
     std::span<const Part* const> getUsedParts() const { return usedParts; }
+    std::span<Part* const> getUsedParts() { return usedParts; }
+
 
     void setStatus(OrderStatus newStatus) { status = newStatus; }
     void setIssueDate(std::string date) { issueDate = std::move(date); }
