@@ -14,6 +14,6 @@ QVariant ClientTableModel::data(const QModelIndex& index, int role) const {
         case 2: return QString::fromStdString(c.getFirstName());
         case 3: return QString::fromStdString(c.getPhone());
         case 4: return QString::fromStdString(c.getEmail());
+        default: return {};
     }
-    return {};
 }

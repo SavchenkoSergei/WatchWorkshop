@@ -5,7 +5,7 @@ LogTableModel::LogTableModel(LogRepo& repo, QObject* parent)
 
 QVariant LogTableModel::data(const QModelIndex& index, int role) const {
     if (!index.isValid()) return {};
-    if (role == Qt::ToolTipRole) role = Qt::DisplayRole;      // полный текст ячейки по наведению мыши
+    if (role == Qt::ToolTipRole) role = Qt::DisplayRole;   
     if (role != Qt::DisplayRole) return {};
     const LogEntry& e = itemAt(static_cast<std::size_t>(index.row()));
     switch (index.column()) {
@@ -15,6 +15,6 @@ QVariant LogTableModel::data(const QModelIndex& index, int role) const {
         case 3: return QString::fromStdString(roleToString(e.getRole()));
         case 4: return QString::fromStdString(e.getAction());
         case 5: return QString::fromStdString(e.getDetails());
+        default: return {};
     }
-    return {};
 }

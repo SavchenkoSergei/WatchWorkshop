@@ -16,5 +16,4 @@ QVariant MasterTableModel::data(const QModelIndex& index, int role) const {
         case 4: return QString::fromStdString(m.getPhone());
         default: return {};
     }
-    return {};
 }

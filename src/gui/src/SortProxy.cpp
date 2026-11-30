@@ -7,7 +7,7 @@
 
 SortProxy::SortProxy(QObject* parent) : QSortFilterProxyModel(parent) {
     setFilterCaseSensitivity(Qt::CaseInsensitive);
-    setFilterKeyColumn(-1);              
+    setFilterKeyColumn(-1);
     QSortFilterProxyModel::sort(0, Qt::AscendingOrder);
 }
 
@@ -18,7 +18,7 @@ void SortProxy::setSource(QAbstractItemModel* model) {
 
 void SortProxy::toggleColumn(int column) {
     if (column == sortColumn) sortOrder = (sortOrder == Qt::DescendingOrder) ? Qt::AscendingOrder
-                                                                             : Qt::DescendingOrder;
+        : Qt::DescendingOrder;
     else {
         sortColumn = column;
         sortOrder = Qt::DescendingOrder;
@@ -28,35 +28,37 @@ void SortProxy::toggleColumn(int column) {
 }
 
 bool SortProxy::lessValue(int rowA, int rowB) const {
-    QAbstractItemModel* src = sourceModel();
-    QVariant a = src->index(rowA, sortColumn).data(Qt::UserRole + 1);    
+    const QAbstractItemModel* src = sourceModel();
+    QVariant a = src->index(rowA, sortColumn).data(Qt::UserRole + 1);
     QVariant b = src->index(rowB, sortColumn).data(Qt::UserRole + 1);
     if (!a.isValid() || !b.isValid()) {
         a = src->index(rowA, sortColumn).data(Qt::DisplayRole);
         b = src->index(rowB, sortColumn).data(Qt::DisplayRole);
     }
-    bool okA = false, okB = false;
-    double da = a.toDouble(&okA), db = b.toDouble(&okB);
+    bool okA = false;
+    bool okB = false;
+    double da = a.toDouble(&okA);
+    double db = b.toDouble(&okB);
     if (okA && okB) return da < db;
     return QString::localeAwareCompare(a.toString(), b.toString()) < 0;
 }
 
 void SortProxy::resort() {
-    QAbstractItemModel* src = sourceModel();
+    const QAbstractItemModel* src = sourceModel();
     if (!src || sortColumn < 0 || sortColumn >= src->columnCount()) {
         rank.clear();
-        invalidate();                                       
+        invalidate();
         return;
     }
     std::vector<int> rows(static_cast<std::size_t>(src->rowCount()));
     std::iota(rows.begin(), rows.end(), 0);
     bool descending = (sortOrder == Qt::DescendingOrder);
-    algo::mergeSort(rows, [this, descending](int a, int b) {  
+    algo::mergeSort(rows, [this, descending](int a, int b) {
         return descending ? lessValue(b, a) : lessValue(a, b);
-    });
+        });
     rank = QVector<int>(src->rowCount(), 0);
     for (std::size_t i = 0; i < rows.size(); ++i) rank[rows[i]] = static_cast<int>(i);
-    invalidate();                                            
+    invalidate();
 }
 
 bool SortProxy::lessThan(const QModelIndex& left, const QModelIndex& right) const {

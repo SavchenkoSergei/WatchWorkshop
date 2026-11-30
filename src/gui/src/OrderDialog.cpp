@@ -11,8 +11,8 @@
 #include "Exceptions.h"
 
 OrderDialog::OrderDialog(const Choices& clients, const Choices& watches, const Choices& masters,
-                         bool serviceOnly, QWidget* parent, int preselectedClientId,
-                         int preselectedWatchId)
+    bool serviceOnly, QWidget* parent, int preselectedClientId,
+    int preselectedWatchId)
     : QDialog(parent), allWatches(watches), serviceOnly(serviceOnly) {
     setWindowTitle(serviceOnly ? "Добавление услуги" : "Новый заказ");
     setMinimumWidth(460);
@@ -20,7 +20,7 @@ OrderDialog::OrderDialog(const Choices& clients, const Choices& watches, const C
 
     serviceBox = new QComboBox(this);
     brandLabel = new QLabel(this);
-    priceLabel = new QLabel(this);                          
+    priceLabel = new QLabel(this);
     complexitySpin = new QSpinBox(this);
     complexitySpin->setRange(1, 5);
     disassemblySpin = new QSpinBox(this);
@@ -55,24 +55,26 @@ OrderDialog::OrderDialog(const Choices& clients, const Choices& watches, const C
     connect(buttons, &QDialogButtonBox::rejected, this, &OrderDialog::reject);
 
     connect(serviceBox, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            [this] { updateServiceFields(); });
+        [this] { updateServiceFields(); });
     connect(complexitySpin, qOverload<int>(&QSpinBox::valueChanged), this, [this] { updatePreview(); });
     connect(disassemblySpin, qOverload<int>(&QSpinBox::valueChanged), this, [this] { updatePreview(); });
     connect(complicationSpin, qOverload<int>(&QSpinBox::valueChanged), this, [this] { updatePreview(); });
 
     if (!serviceOnly) {
         connect(clientBox, qOverload<int>(&QComboBox::currentIndexChanged), this,
-                [this] { refillWatches(); });
+            [this] { refillWatches(); });
         connect(watchBox, qOverload<int>(&QComboBox::currentIndexChanged), this,
-                [this] { refillServices(); });
+            [this] { refillServices(); });
         if (preselectedClientId != 0) {
-            int index = clientBox->findData(preselectedClientId);
-            if (index >= 0) clientBox->setCurrentIndex(index);
+            if (int index = clientBox->findData(preselectedClientId); index >= 0) {
+                clientBox->setCurrentIndex(index);
+            }
         }
         refillWatches();
         if (preselectedWatchId != 0) {
-            int index = watchBox->findData(preselectedWatchId);
-            if (index >= 0) watchBox->setCurrentIndex(index);
+            if (int index = watchBox->findData(preselectedWatchId); index >= 0) {
+                watchBox->setCurrentIndex(index);
+            }
         }
     }
     refillServices();
@@ -120,15 +122,15 @@ void OrderDialog::updateServiceFields() {
     auto show = [this](QWidget* field, bool visible) {
         form->labelForField(field)->setVisible(visible);
         field->setVisible(visible);
-    };
+        };
     show(disassemblySpin, extra == ServiceExtra::Disassembly);
     show(complicationSpin, extra == ServiceExtra::Complications);
 
-    BrandInfo brand{"обычная", 1.0};
+    BrandInfo brand{ "обычная", 1.0 };
     if (const Choice* watch = currentWatch()) brand = ServiceCatalog::brandInfo(watch->brand.toStdString());
     brandLabel->setText(QString::fromStdString(brand.title) + " (×" + QString::number(brand.factor, 'f', 2) + ")");
     priceLabel->setText(t ? QString::number(t->basePrice * brand.factor, 'f', 2) +
-                            "  (каталог услуг × класс марки)" : QString("—"));
+        "  (каталог услуг × класс марки)" : QString("—"));
     updatePreview();
 }
 
@@ -136,9 +138,10 @@ void OrderDialog::updatePreview() {
     try {
         std::shared_ptr<Service> s = getService();
         previewLabel->setText(QString("%1 BYN, срок %2 раб. дн.")
-                                  .arg(s->calculateCost(), 0, 'f', 2)
-                                  .arg(s->calculateDuration()));
-    } catch (const WorkshopException& e) {
+            .arg(s->calculateCost(), 0, 'f', 2)
+            .arg(s->calculateDuration()));
+    }
+    catch (const WorkshopException& e) {
         previewLabel->setText(QString::fromUtf8(e.what()));
     }
 }
@@ -155,9 +158,10 @@ void OrderDialog::validate() const {
 void OrderDialog::accept() {
     try {
         validate();
-        getService();           
+        getService();
         QDialog::accept();
-    } catch (const InvalidInputException& e) {
+    }
+    catch (const InvalidInputException& e) {
         QMessageBox::warning(this, "Ошибка ввода", QString::fromUtf8(e.what()));
     }
 }
@@ -172,13 +176,14 @@ int OrderDialog::getMasterId() const { return masterBox ? masterBox->currentData
 std::shared_ptr<Service> OrderDialog::getService() const {
     const ServiceTemplate* t = currentTemplate();
     if (!t) throw InvalidInputException("Услуга");
-    BrandInfo brand{"обычная", 1.0};
+    BrandInfo brand{ "обычная", 1.0 };
     if (const Choice* watch = currentWatch()) brand = ServiceCatalog::brandInfo(watch->brand.toStdString());
     int extraValue = 0;
     switch (t->extra) {
-        case ServiceExtra::Disassembly: extraValue = disassemblySpin->value(); break;
-        case ServiceExtra::Complications: extraValue = complicationSpin->value(); break;
-        case ServiceExtra::None: break;
+        using enum ServiceExtra;
+    case Disassembly:   extraValue = disassemblySpin->value(); break;
+    case Complications: extraValue = complicationSpin->value(); break;
+    case None:          break;
     }
     return ServiceCatalog::create(*t, complexitySpin->value(), extraValue, brand.factor);
 }

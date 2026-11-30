@@ -21,5 +21,4 @@ QVariant WatchTableModel::data(const QModelIndex& index, int role) const {
         case 6: return QString::fromStdString(w.getDefectDescription());
         default: return {};
     }
-    return {};
 }

@@ -7,26 +7,28 @@
 
 namespace {
 
-QColor statusColor(OrderStatus s) {
-    switch (s) {
-        case OrderStatus::Accepted:    return QColor("#3498db");   // синий
-        case OrderStatus::Diagnostics: return QColor("#f39c12");   // оранжевый
-        case OrderStatus::InProgress:  return QColor("#27ae60");   // зелёный
-        case OrderStatus::Ready:       return QColor("#16a085");   // бирюзовый
-        case OrderStatus::Issued:      return QColor("#7f8c8d");   // серый
+    QColor statusColor(OrderStatus s) {
+        switch (s) {
+            using enum OrderStatus;
+        case Accepted:    return QColor("#3498db");   // синий
+        case Diagnostics: return QColor("#f39c12");   // оранжевый
+        case InProgress:  return QColor("#27ae60");   // зелёный
+        case Ready:       return QColor("#16a085");   // бирюзовый
+        case Issued:      return QColor("#7f8c8d");   // серый
+        }
+        return QColor("#7f8c8d");
     }
-    return QColor("#7f8c8d");
-}
 
-QString personName(const Client* c) {
-    return c ? QString::fromStdString(c->getLastName() + " " + c->getFirstName()) : QString("—");
-}
+    QString personName(const Client* c) {
+        return c ? QString::fromStdString(c->getLastName() + " " + c->getFirstName()) : QString("—");
+    }
 
-} 
+}
 
 OrderTableModel::OrderTableModel(OrderRepo& repo, QObject* parent)
-    : RepositoryTableModel(repo, {"ID", "Клиент", "Часы", "Мастер", "Услуги", "Статус", "Принят",
-                                  "Плановая дата", "Осталось", "Выдан", "Стоимость, BYN"}, parent) {}
+    : RepositoryTableModel(repo, { "ID", "Клиент", "Часы", "Мастер", "Услуги", "Статус", "Принят",
+                                  "Плановая дата", "Осталось", "Выдан", "Стоимость, BYN" }, parent) {
+}
 
 QBrush OrderTableModel::deadlineBrush(int left) {
     if (left < 0) return QBrush(QColor("#c0392b"));           // просрочен

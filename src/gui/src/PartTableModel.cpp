@@ -16,5 +16,4 @@ QVariant PartTableModel::data(const QModelIndex& index, int role) const {
         case 4: return QString::number(p.getPrice(), 'f', 2);
         default: return {};
     }
-    return {};
 }
