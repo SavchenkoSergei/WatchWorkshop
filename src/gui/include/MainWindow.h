@@ -32,7 +32,7 @@ class MainWindow : public QMainWindow {
 public:
     MainWindow(Workshop* workshop, Role role, int accountId, const QString& userName, int masterId,
         QWidget* parent = nullptr);
-    bool wantsRelogin() const { return relogin; }
+    bool wantsRelogin() const { return session.relogin; }
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -42,40 +42,34 @@ private:
         MainWindow* win;
         QMenu* menu;
 
-        void add(const QString& title, int who, const std::function<void()>& action) {
+        void add(const QString& title, int who, const std::function<void()>& action) const {
             if (!win->allowed(who)) return;
-            const QAction* a = menu->addAction(title);
+            const auto* a = menu->addAction(title);
             QObject::connect(a, &QAction::triggered, win, [action] { action(); });
         }
 
-        void separator() {
+        void separator() const {
             if (!menu->isEmpty() && !menu->actions().last()->isSeparator()) {
                 menu->addSeparator();
             }
         }
 
         void addChoiceSubmenu(const QString& title, const QString& emptyText,
-            const Choices& choices, const std::function<void(int)>& onSelect) {
+            const Choices& choices, const std::function<void(int)>& onSelect) const {
             QMenu* sub = menu->addMenu(title);
             if (choices.isEmpty()) {
                 sub->addAction(emptyText)->setEnabled(false);
                 return;
             }
             for (const Choice& c : choices) {
-                const QAction* action = sub->addAction(c.title);
-                int choiceId = c.id;
+                const auto* action = sub->addAction(c.title);
+                const int choiceId = c.id;
                 QObject::connect(action, &QAction::triggered, win, [onSelect, choiceId] {
                     onSelect(choiceId);
                     });
             }
         }
     };
-
-    void buildClientsMenu(ContextMenuHelper& m, bool hasRow, int id);
-    void buildWatchesMenu(ContextMenuHelper& m, bool hasRow, int id);
-    void buildMastersMenu(ContextMenuHelper& m, bool hasRow, int id);
-    void buildPartsMenu(ContextMenuHelper& m, bool hasRow, int id);
-    void buildOrdersMenu(ContextMenuHelper& m, bool hasRow, int id, int column);
 
     struct OrderMenuContext {
         ContextMenuHelper& m;
@@ -89,11 +83,40 @@ private:
         bool partDone = false;
     };
 
-    void addOrderTakeAction(OrderMenuContext& ctx);
-    void addOrderStatusMenu(OrderMenuContext& ctx);
-    void addOrderMasterMenu(OrderMenuContext& ctx);
-    void addOrderServiceMenu(OrderMenuContext& ctx);
-    void addOrderPartMenu(OrderMenuContext& ctx);
+    struct SessionData {
+        Role role;
+        int accountId;
+        QString userName;
+        int masterId;
+        bool relogin = false;
+        bool darkTheme = false;
+        bool autoResizing = false;
+        std::array<bool, 6> userSized{ false, false, false, false, false, false };
+        QString lastDate;
+    };
+
+    struct UiData {
+        QStackedWidget* pages = nullptr;
+        QLabel* titleLabel = nullptr;
+        QLineEdit* searchEdit = nullptr;
+        QPushButton* addButton = nullptr;
+        QPushButton* takeButton = nullptr;
+        QWidget* cardsBar = nullptr;
+        std::array<QLabel*, 4> cardValues{};
+        std::array<QPushButton*, 6> navButtons{};
+        QTimer* timer = nullptr;
+        std::array<SortProxy*, 6> proxies{};
+        std::array<QTableView*, 6> tables{};
+    };
+
+    struct ModelData {
+        ClientTableModel* client = nullptr;
+        WatchTableModel* watch = nullptr;
+        OrderTableModel* order = nullptr;
+        PartTableModel* part = nullptr;
+        MasterTableModel* master = nullptr;
+        LogTableModel* log = nullptr;
+    };
 
     enum Tab { ClientsTab = 0, WatchesTab, MastersTab, OrdersTab, PartsTab, LogTab };
 
@@ -104,12 +127,25 @@ private:
     static constexpr int WorkshopStaff = ForMaster | ForAdmin;
     static constexpr int AdminOnly = ForAdmin;
 
+    void buildClientsMenu(ContextMenuHelper& m, bool hasRow, int id);
+    void buildWatchesMenu(ContextMenuHelper& m, bool hasRow, int id);
+    void buildMastersMenu(ContextMenuHelper& m, bool hasRow, int id);
+    void buildPartsMenu(ContextMenuHelper& m, bool hasRow, int id);
+    void buildOrdersMenu(ContextMenuHelper& m, bool hasRow, int id, int column);
+
+    void addOrderTakeAction(OrderMenuContext& ctx);
+    void addOrderStatusMenu(OrderMenuContext& ctx);
+    void addOrderMasterMenu(OrderMenuContext& ctx);
+    void addOrderServiceMenu(OrderMenuContext& ctx);
+    void addOrderPartMenu(OrderMenuContext& ctx);
+
     void onAddClient();
-    void onAddWatch();
+    void onAddWatch() const;
     void onAddMaster();
     void onAddPart();
     void onAddCurrent();
     void onEdit();
+    void editEntity(Tab tab);
     void onDelete();
     void onCreateOrder();
     void onTakeOrder();
@@ -129,7 +165,6 @@ private:
     void onOpenDataFolder();
     void showError(const WorkshopException& e);
 
-
     void addWatchFor(int clientId);
     void createOrderFor(int clientId, int watchId);
     void applyStatus(int orderId, OrderStatus status);
@@ -139,7 +174,6 @@ private:
     void showDetails(Tab tab);
     QString orderDetails(int orderId) const;
     QString watchDetails(int watchId) const;
-
 
     void buildUi();
     void createMenus();
@@ -175,30 +209,7 @@ private:
     void guarded(F&& action);
 
     Workshop* workshop;
-    Role role;
-    int accountId;
-    QString userName;
-    int masterId;
-    bool relogin = false;
-    bool darkTheme = false;
-    bool autoResizing = false;
-    std::array<bool, 6> userSized{ false, false, false, false, false, false };
-    QString lastDate;
-    QStackedWidget* pages;
-    QLabel* titleLabel;
-    QLineEdit* searchEdit;
-    QPushButton* addButton;
-    QPushButton* takeButton;
-    QWidget* cardsBar;
-    std::array<QLabel*, 4> cardValues{};
-    std::array<QPushButton*, 6> navButtons{};
-    QTimer* timer;
-    ClientTableModel* clientModel;
-    WatchTableModel* watchModel;
-    OrderTableModel* orderModel;
-    PartTableModel* partModel;
-    MasterTableModel* masterModel;
-    LogTableModel* logModel;
-    std::array<SortProxy*, 6> proxies{};
-    std::array<QTableView*, 6> tables{};
+    SessionData session;
+    UiData ui;
+    ModelData models;
 };

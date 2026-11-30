@@ -14,10 +14,10 @@ public:
         : QAbstractTableModel(parent), repo_(repo), headers_(std::move(headers)) {
     }
 
-    int rowCount(const QModelIndex & = {}) const override {
+    int rowCount(const QModelIndex&) const override {
         return static_cast<int>(repo_.size());
     }
-    int columnCount(const QModelIndex & = {}) const override {
+    int columnCount(const QModelIndex&) const override {
         return static_cast<int>(headers_.size());
     }
     QVariant headerData(int section, Qt::Orientation orientation, int role) const override {
