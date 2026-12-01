@@ -56,7 +56,7 @@ namespace {
         return QSettings("WatchWorkshop", "WatchWorkshop").value("darkTheme", false).toBool();
     }
 
-}
+}  // namespace
 
 template <typename F>
 void MainWindow::guarded(F&& action) {
@@ -286,7 +286,9 @@ void MainWindow::setPage(Tab tab) {
     ui.searchEdit->clear();
     ui.titleLabel->setText(toQString(kPageTitles[tab]));
     ui.cardsBar->setVisible(tab == OrdersTab);
-    const int perm = (tab == LogTab) ? 0 : (tab == MastersTab ? AdminOnly : FrontDesk);
+    int perm = FrontDesk;
+    if (tab == LogTab) perm = 0;
+    else if (tab == MastersTab) perm = AdminOnly;
     ui.addButton->setText(toQString(kAddTitles[tab]));
     ui.addButton->setVisible(allowed(perm));
     ui.takeButton->setVisible(tab == OrdersTab && session.role == Role::Master);

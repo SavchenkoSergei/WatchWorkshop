@@ -122,6 +122,14 @@ private:
     void onAccountAction(int mode);
     void onSessionAction(int mode);
 
+    void doAddCurrent(Tab tab);
+    void doEdit(Tab tab);
+    void doDelete();
+    void doChangeStatus();
+    void doOrderService(int orderId, bool remove);
+    void doOrderPart(int orderId, bool remove);
+    void doAccountAction(int mode);
+
     template <typename F>
     void guarded(F&& action);
 
