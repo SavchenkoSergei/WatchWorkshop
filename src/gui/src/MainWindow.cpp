@@ -56,19 +56,17 @@ namespace {
         return QSettings("WatchWorkshop", "WatchWorkshop").value("darkTheme", false).toBool();
     }
 
+    template <typename F>
+    void runGuarded(QWidget* parent, F&& action) {
+        try {
+            action();
+        }
+        catch (const WorkshopException& e) {
+            QMessageBox::warning(parent, "Ошибка", QString::fromUtf8(e.what()));
+        }
+    }
+
 }  // namespace
-
-template <typename F>
-void MainWindow::guarded(F&& action) {
-    try {
-        action();
-    }
-    catch (const WorkshopException& e) {
-        QMessageBox::warning(this, "Ошибка", QString::fromUtf8(e.what()));
-    }
-}
-
-template void MainWindow::guarded<std::function<void()>&>(std::function<void()>&);
 
 MainWindow::MainWindow(Workshop* workshop, Role role, int accountId, const QString& userName,
     int masterId, QWidget* parent)
@@ -345,7 +343,7 @@ void MainWindow::createMenus() {
         QAction* save = file->addAction("Сохранить");
         save->setShortcut(QKeySequence::Save);
         connect(save, &QAction::triggered, this, [this] {
-            guarded([this] {
+            runGuarded(this, [this] {
                 workshop->saveAll();
                 statusBar()->showMessage("Данные сохранены", 3000);
                 });
@@ -396,7 +394,7 @@ void MainWindow::createShortcuts() {
 
 void MainWindow::closeEvent(QCloseEvent* event) {
     if (session.role != Role::Guest)
-        guarded([this] { workshop->saveAll(); });
+        runGuarded(this, [this] { workshop->saveAll(); });
     event->accept();
 }
 

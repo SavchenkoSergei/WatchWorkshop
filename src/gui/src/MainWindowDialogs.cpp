@@ -32,17 +32,17 @@ namespace {
         return Admin;
     }
 
-}  // namespace
+    template <typename F>
+    void runGuarded(QWidget* parent, F&& action) {
+        try {
+            action();
+        }
+        catch (const WorkshopException& e) {
+            QMessageBox::warning(parent, "Ошибка", QString::fromUtf8(e.what()));
+        }
+    }
 
-template <typename F>
-void MainWindow::guarded(F&& action) {
-    try {
-        action();
-    }
-    catch (const WorkshopException& e) {
-        QMessageBox::warning(this, "Ошибка", QString::fromUtf8(e.what()));
-    }
-}
+}  // namespace
 
 int MainWindow::watchOwnerId(int watchId) const {
     return workshop->watches.findById(watchId).getClientId();
@@ -164,7 +164,7 @@ QString MainWindow::detailsHtml(Tab tab, int id) const {
 }
 
 void MainWindow::showDetails(Tab tab) {
-    guarded([this, tab] {
+    runGuarded(this, [this, tab] {
         const int id = selectedId(tab);
         const QString title = tab == OrdersTab ? "Заказ №" + QString::number(id) : QString("Часы");
         DetailsDialog dlg(title, detailsHtml(tab, id), this);
@@ -173,7 +173,7 @@ void MainWindow::showDetails(Tab tab) {
 }
 
 void MainWindow::addWatchFor(int clientId) {
-    guarded([this, clientId] {
+    runGuarded(this, [this, clientId] {
         WatchDialog dlg(choicesFor(ClientsTab), this, nullptr, clientId);
         if (dlg.exec() != QDialog::Accepted) return;
         workshop->acceptWatch(dlg.getWatch());
@@ -182,7 +182,7 @@ void MainWindow::addWatchFor(int clientId) {
 }
 
 void MainWindow::createOrderFor(int clientId, int watchId) {
-    guarded([this, clientId, watchId] {
+    runGuarded(this, [this, clientId, watchId] {
         if (watchId != 0)
             if (const int active = workshop->activeOrderId(watchId)) {
                 QMessageBox::information(this, "Новый заказ",
@@ -198,7 +198,7 @@ void MainWindow::createOrderFor(int clientId, int watchId) {
 }
 
 void MainWindow::applyOrderAction(int mode, int orderId, int value) {
-    guarded([this, mode, orderId, value] {
+    runGuarded(this, [this, mode, orderId, value] {
         if (mode == 0) {
             workshop->changeStatus(orderId, static_cast<OrderStatus>(value));
             refreshTab(OrdersTab);
@@ -215,30 +215,6 @@ void MainWindow::applyOrderAction(int mode, int orderId, int value) {
         });
 }
 
-void MainWindow::doAddCurrent(Tab tab) {
-    if (tab == ClientsTab) {
-        ClientDialog dlg(this);
-        if (dlg.exec() != QDialog::Accepted) return;
-        workshop->addClient(dlg.getClient());
-        refreshTab(ClientsTab);
-    }
-    else if (tab == MastersTab) {
-        MasterDialog dlg(this);
-        if (dlg.exec() != QDialog::Accepted) return;
-        workshop->addMaster(dlg.getMaster());
-        refreshTab(MastersTab);
-    }
-    else if (tab == PartsTab) {
-        PartDialog dlg(this);
-        if (dlg.exec() != QDialog::Accepted) return;
-        const bool merged = workshop->addPart(dlg.getPart());
-        refreshTab(PartsTab);
-        if (merged)
-            QMessageBox::information(this, "Приём детали",
-                "Такая деталь уже была на складе: количество пополнено на привезённое.");
-    }
-}
-
 void MainWindow::onAddCurrent() {
     const Tab tab = currentTab();
     int perm = FrontDesk;
@@ -248,112 +224,129 @@ void MainWindow::onAddCurrent() {
 
     if (tab == WatchesTab) { addWatchFor(0); return; }
     if (tab == OrdersTab) { createOrderFor(0, 0); return; }
-    guarded([this, tab] { doAddCurrent(tab); });
-}
 
-void MainWindow::doEdit(Tab tab) {
-    switch (tab) {
-    case ClientsTab: {
-        const int id = selectedId(ClientsTab);
-        ClientDialog dlg(this, &workshop->clients.findById(id));
-        if (dlg.exec() != QDialog::Accepted) return;
-        workshop->updateClient(id, dlg.getClient());
-        break;
-    }
-    case WatchesTab: {
-        const int id = selectedId(WatchesTab);
-        WatchDialog dlg(choicesFor(ClientsTab), this, &workshop->watches.findById(id));
-        if (dlg.exec() != QDialog::Accepted) return;
-        workshop->updateWatch(id, dlg.getWatch());
-        break;
-    }
-    case MastersTab: {
-        const int id = selectedId(MastersTab);
-        MasterDialog dlg(this, &workshop->masters.findById(id));
-        if (dlg.exec() != QDialog::Accepted) return;
-        workshop->updateMaster(id, dlg.getMaster());
-        break;
-    }
-    case PartsTab: {
-        const int id = selectedId(PartsTab);
-        PartDialog dlg(this, &workshop->parts.findById(id));
-        if (dlg.exec() != QDialog::Accepted) return;
-        workshop->updatePart(id, dlg.getPart());
-        break;
-    }
-    case OrdersTab:
-        QMessageBox::information(this, "Редактирование",
-            "Заказ не редактируется: используйте правую кнопку мыши по заказу.");
-        return;
-    case LogTab:
-        return;
-    }
-    refreshAll();
+    runGuarded(this, [this, tab] {
+        if (tab == ClientsTab) {
+            ClientDialog dlg(this);
+            if (dlg.exec() != QDialog::Accepted) return;
+            workshop->addClient(dlg.getClient());
+            refreshTab(ClientsTab);
+        }
+        else if (tab == MastersTab) {
+            MasterDialog dlg(this);
+            if (dlg.exec() != QDialog::Accepted) return;
+            workshop->addMaster(dlg.getMaster());
+            refreshTab(MastersTab);
+        }
+        else if (tab == PartsTab) {
+            PartDialog dlg(this);
+            if (dlg.exec() != QDialog::Accepted) return;
+            const bool merged = workshop->addPart(dlg.getPart());
+            refreshTab(PartsTab);
+            if (merged)
+                QMessageBox::information(this, "Приём детали",
+                    "Такая деталь уже была на складе: количество пополнено на привезённое.");
+        }
+        });
 }
 
 void MainWindow::onEdit() {
     const Tab tab = currentTab();
     if (!allowed((tab == MastersTab || tab == PartsTab) ? AdminOnly : FrontDesk)) return;
-    guarded([this, tab] { doEdit(tab); });
-}
-
-void MainWindow::doDelete() {
-    const Tab tab = currentTab();
-    const int id = selectedId(tab);
-    if (QMessageBox::question(this, "Удаление", "Удалить выбранную запись?") != QMessageBox::Yes)
-        return;
-    switch (tab) {
-    case ClientsTab: workshop->removeClient(id); break;
-    case WatchesTab: workshop->removeWatch(id); break;
-    case MastersTab: workshop->removeMaster(id); break;
-    case OrdersTab:  workshop->removeOrder(id); break;
-    case PartsTab:   workshop->removePart(id); break;
-    case LogTab:     break;
-    }
-    refreshAll();
+    runGuarded(this, [this, tab] {
+        switch (tab) {
+        case ClientsTab: {
+            const int id = selectedId(ClientsTab);
+            ClientDialog dlg(this, &workshop->clients.findById(id));
+            if (dlg.exec() != QDialog::Accepted) return;
+            workshop->updateClient(id, dlg.getClient());
+            break;
+        }
+        case WatchesTab: {
+            const int id = selectedId(WatchesTab);
+            WatchDialog dlg(choicesFor(ClientsTab), this, &workshop->watches.findById(id));
+            if (dlg.exec() != QDialog::Accepted) return;
+            workshop->updateWatch(id, dlg.getWatch());
+            break;
+        }
+        case MastersTab: {
+            const int id = selectedId(MastersTab);
+            MasterDialog dlg(this, &workshop->masters.findById(id));
+            if (dlg.exec() != QDialog::Accepted) return;
+            workshop->updateMaster(id, dlg.getMaster());
+            break;
+        }
+        case PartsTab: {
+            const int id = selectedId(PartsTab);
+            PartDialog dlg(this, &workshop->parts.findById(id));
+            if (dlg.exec() != QDialog::Accepted) return;
+            workshop->updatePart(id, dlg.getPart());
+            break;
+        }
+        case OrdersTab:
+            QMessageBox::information(this, "Редактирование",
+                "Заказ не редактируется: используйте правую кнопку мыши по заказу.");
+            return;
+        case LogTab:
+            return;
+        }
+        refreshAll();
+        });
 }
 
 void MainWindow::onDelete() {
     if (!allowed(AdminOnly)) return;
-    guarded([this] { doDelete(); });
+    runGuarded(this, [this] {
+        const Tab tab = currentTab();
+        const int id = selectedId(tab);
+        if (QMessageBox::question(this, "Удаление", "Удалить выбранную запись?") != QMessageBox::Yes)
+            return;
+        switch (tab) {
+        case ClientsTab: workshop->removeClient(id); break;
+        case WatchesTab: workshop->removeWatch(id); break;
+        case MastersTab: workshop->removeMaster(id); break;
+        case OrdersTab:  workshop->removeOrder(id); break;
+        case PartsTab:   workshop->removePart(id); break;
+        case LogTab:     break;
+        }
+        refreshAll();
+        });
 }
 
 void MainWindow::onTakeOrder() {
-    guarded([this] {
+    runGuarded(this, [this] {
         const int orderId = selectedId(OrdersTab);
         workshop->takeOrder(orderId);
         refreshTab(OrdersTab);
         });
 }
 
-void MainWindow::doChangeStatus() {
-    const int orderId = selectedId(OrdersTab);
-    if (session.role == Role::Master && !ownsOrder(orderId))
-        throw AccessDeniedException("статус заказа меняет мастер, который его взял");
-    const OrderStatus current = workshop->orders.findById(orderId).getStatus();
-    QStringList names;
-    QList<OrderStatus> statuses;
-    for (int s = 0; s <= std::to_underlying(OrderStatus::Issued); ++s) {
-        const auto status = static_cast<OrderStatus>(s);
-        if (status == current || !Workshop::isStatusAllowed(session.role, current, status)) continue;
-        names << QString::fromStdString(statusToString(status));
-        statuses.push_back(status);
-    }
-    if (names.isEmpty())
-        throw AccessDeniedException("для вашей роли у этого заказа нет доступных статусов");
-    bool ok = false;
-    const QString chosen = QInputDialog::getItem(this, "Смена статуса", "Новый статус:", names, 0, false, &ok);
-    if (!ok) return;
-    applyOrderAction(0, orderId, std::to_underlying(statuses[static_cast<int>(names.indexOf(chosen))]));
-}
-
 void MainWindow::onChangeStatus() {
     if (!allowed(Staff)) return;
-    guarded([this] { doChangeStatus(); });
+    runGuarded(this, [this] {
+        const int orderId = selectedId(OrdersTab);
+        if (session.role == Role::Master && !ownsOrder(orderId))
+            throw AccessDeniedException("статус заказа меняет мастер, который его взял");
+        const OrderStatus current = workshop->orders.findById(orderId).getStatus();
+        QStringList names;
+        QList<OrderStatus> statuses;
+        for (int s = 0; s <= std::to_underlying(OrderStatus::Issued); ++s) {
+            const auto status = static_cast<OrderStatus>(s);
+            if (status == current || !Workshop::isStatusAllowed(session.role, current, status)) continue;
+            names << QString::fromStdString(statusToString(status));
+            statuses.push_back(status);
+        }
+        if (names.isEmpty())
+            throw AccessDeniedException("для вашей роли у этого заказа нет доступных статусов");
+        bool ok = false;
+        const QString chosen = QInputDialog::getItem(this, "Смена статуса", "Новый статус:", names, 0, false, &ok);
+        if (!ok) return;
+        applyOrderAction(0, orderId, std::to_underlying(statuses[static_cast<int>(names.indexOf(chosen))]));
+        });
 }
 
 void MainWindow::onPartStock(bool writeOff) {
-    guarded([this, writeOff] {
+    runGuarded(this, [this, writeOff] {
         const int partId = selectedId(PartsTab);
         bool ok = false;
         const int qty = QInputDialog::getInt(this,
@@ -365,96 +358,92 @@ void MainWindow::onPartStock(bool writeOff) {
         });
 }
 
-void MainWindow::doOrderService(int orderId, bool remove) {
-    if (!remove) {
-        const Order& order = workshop->orders.findById(orderId);
-        if (!order.getWatch()) throw InvalidInputException("у заказа нет часов");
-        const Watch* w = order.getWatch();
-        Choices watches;
-        watches.push_back({ w->getId(), QString::fromStdString(w->getBrand() + " " + w->getModel()),
-                           w->getClientId(), QString::fromStdString(w->getMechanismType()),
-                           QString::fromStdString(w->getBrand()) });
-        OrderDialog dlg({}, watches, {}, true, this);
-        if (dlg.exec() != QDialog::Accepted) return;
-        workshop->addService(orderId, dlg.getService());
-        refreshTab(OrdersTab);
-        return;
-    }
-    Choices services;
-    const auto& list = workshop->orders.findById(orderId).getServices();
-    for (std::size_t i = 0; i < list.size(); ++i)
-        services.push_back({ static_cast<int>(i), QString::fromStdString(list[i]->getName()), 0, "", "" });
-    int index = 0;
-    if (!pick("Удалить услугу из заказа", services, index)) return;
-    workshop->removeService(orderId, static_cast<std::size_t>(index));
-    refreshTab(OrdersTab);
-}
-
 void MainWindow::onOrderService(bool remove) {
-    guarded([this, remove] { doOrderService(selectedId(OrdersTab), remove); });
-}
-
-void MainWindow::doOrderPart(int orderId, bool remove) {
-    if (!remove) {
-        int partId = 0;
-        if (!pick("Деталь для заказа", choicesFor(PartsTab), partId)) return;
-        applyOrderAction(2, orderId, partId);
-        return;
-    }
-    Choices used;
-    for (const Part* p : workshop->orders.findById(orderId).getUsedParts()) {
-        const bool known = std::ranges::any_of(used,
-            [p](const Choice& c) { return c.id == p->getId(); });
-        if (!known) used.push_back({ p->getId(), QString::fromStdString(p->getName()), 0, "", "" });
-    }
-    int partId = 0;
-    if (!pick("Убрать деталь из заказа", used, partId)) return;
-    workshop->removeUsedPart(orderId, partId);
-    refreshTab(OrdersTab);
-    refreshTab(PartsTab);
+    runGuarded(this, [this, remove] {
+        const int orderId = selectedId(OrdersTab);
+        if (!remove) {
+            const Order& order = workshop->orders.findById(orderId);
+            if (!order.getWatch()) throw InvalidInputException("у заказа нет часов");
+            const Watch* w = order.getWatch();
+            Choices watches;
+            watches.push_back({ w->getId(), QString::fromStdString(w->getBrand() + " " + w->getModel()),
+                               w->getClientId(), QString::fromStdString(w->getMechanismType()),
+                               QString::fromStdString(w->getBrand()) });
+            OrderDialog dlg({}, watches, {}, true, this);
+            if (dlg.exec() != QDialog::Accepted) return;
+            workshop->addService(orderId, dlg.getService());
+            refreshTab(OrdersTab);
+            return;
+        }
+        Choices services;
+        const auto& list = workshop->orders.findById(orderId).getServices();
+        for (std::size_t i = 0; i < list.size(); ++i)
+            services.push_back({ static_cast<int>(i), QString::fromStdString(list[i]->getName()), 0, "", "" });
+        int index = 0;
+        if (!pick("Удалить услугу из заказа", services, index)) return;
+        workshop->removeService(orderId, static_cast<std::size_t>(index));
+        refreshTab(OrdersTab);
+        });
 }
 
 void MainWindow::onOrderPart(bool remove) {
-    guarded([this, remove] { doOrderPart(selectedId(OrdersTab), remove); });
-}
-
-void MainWindow::doAccountAction(int mode) {
-    using enum Role;
-    bool ok = false;
-    if (mode == 0) {
-        const QString login = QInputDialog::getText(this, "Новая учётная запись",
-            "Логин (латинские буквы, цифры, _):", QLineEdit::Normal, "", &ok);
-        if (!ok) return;
-        const QString password = QInputDialog::getText(this, "Новая учётная запись",
-            "Пароль (не короче 4 символов):", QLineEdit::Password, "", &ok);
-        if (!ok) return;
-        const QStringList roles{ "Мастер", "Ресепшен", "Администратор" };
-        const QString chosen = QInputDialog::getItem(this, "Новая учётная запись", "Роль:", roles, 0, false, &ok);
-        if (!ok) return;
-        const Role newRole = parseRoleChoice(chosen);
-        int newMasterId = 0;
-        if (newRole == Master && !pick("Мастер для учётной записи", choicesFor(MastersTab), newMasterId))
+    runGuarded(this, [this, remove] {
+        const int orderId = selectedId(OrdersTab);
+        if (!remove) {
+            int partId = 0;
+            if (!pick("Деталь для заказа", choicesFor(PartsTab), partId)) return;
+            applyOrderAction(2, orderId, partId);
             return;
-        workshop->addAccount(login.toStdString(), password.toStdString(), newRole, newMasterId);
-        QMessageBox::information(this, "Учётная запись", "Учётная запись создана.");
-        return;
-    }
-    if (mode == 1) {
-        int id = 0;
-        if (!pick("Удалить учётную запись", choicesFor(LogTab), id)) return;
-        if (id == session.accountId) throw InvalidInputException("нельзя удалить собственную учётную запись");
-        workshop->removeAccount(id);
-        return;
-    }
-    const QString password = QInputDialog::getText(this, "Смена пароля",
-        "Новый пароль (не короче 4 символов):", QLineEdit::Password, "", &ok);
-    if (!ok) return;
-    workshop->changePassword(session.accountId, password.toStdString());
-    QMessageBox::information(this, "Смена пароля", "Пароль изменён.");
+        }
+        Choices used;
+        for (const Part* p : workshop->orders.findById(orderId).getUsedParts()) {
+            const bool known = std::ranges::any_of(used,
+                [p](const Choice& c) { return c.id == p->getId(); });
+            if (!known) used.push_back({ p->getId(), QString::fromStdString(p->getName()), 0, "", "" });
+        }
+        int partId = 0;
+        if (!pick("Убрать деталь из заказа", used, partId)) return;
+        workshop->removeUsedPart(orderId, partId);
+        refreshTab(OrdersTab);
+        refreshTab(PartsTab);
+        });
 }
 
 void MainWindow::onAccountAction(int mode) {
-    guarded([this, mode] { doAccountAction(mode); });
+    using enum Role;
+    runGuarded(this, [this, mode] {
+        bool ok = false;
+        if (mode == 0) {
+            const QString login = QInputDialog::getText(this, "Новая учётная запись",
+                "Логин (латинские буквы, цифры, _):", QLineEdit::Normal, "", &ok);
+            if (!ok) return;
+            const QString password = QInputDialog::getText(this, "Новая учётная запись",
+                "Пароль (не короче 4 символов):", QLineEdit::Password, "", &ok);
+            if (!ok) return;
+            const QStringList roles{ "Мастер", "Ресепшен", "Администратор" };
+            const QString chosen = QInputDialog::getItem(this, "Новая учётная запись", "Роль:", roles, 0, false, &ok);
+            if (!ok) return;
+            const Role newRole = parseRoleChoice(chosen);
+            int newMasterId = 0;
+            if (newRole == Master && !pick("Мастер для учётной записи", choicesFor(MastersTab), newMasterId))
+                return;
+            workshop->addAccount(login.toStdString(), password.toStdString(), newRole, newMasterId);
+            QMessageBox::information(this, "Учётная запись", "Учётная запись создана.");
+            return;
+        }
+        if (mode == 1) {
+            int id = 0;
+            if (!pick("Удалить учётную запись", choicesFor(LogTab), id)) return;
+            if (id == session.accountId) throw InvalidInputException("нельзя удалить собственную учётную запись");
+            workshop->removeAccount(id);
+            return;
+        }
+        const QString password = QInputDialog::getText(this, "Смена пароля",
+            "Новый пароль (не короче 4 символов):", QLineEdit::Password, "", &ok);
+        if (!ok) return;
+        workshop->changePassword(session.accountId, password.toStdString());
+        QMessageBox::information(this, "Смена пароля", "Пароль изменён.");
+        });
 }
 
 void MainWindow::onSessionAction(int mode) {
