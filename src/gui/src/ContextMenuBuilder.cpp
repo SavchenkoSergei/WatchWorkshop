@@ -205,9 +205,9 @@ void ContextMenuBuilder::addOrderServiceMenu(OrderMenuContext& ctx) const {
 
     ctx.serviceDone = true;
     if (win->session.role != Role::Master || ctx.owns) {
-        add("Добавить услугу…", MainWindow::Staff, [this] { win->onOrderService(false); });
+        add("Добавить услугу…", MainWindow::Staff, [this] { win->onOrderItem(0, false); });
     }
-    add("Удалить услугу…", MainWindow::FrontDesk, [this] { win->onOrderService(true); });
+    add("Удалить услугу…", MainWindow::FrontDesk, [this] { win->onOrderItem(0, true); });
 }
 
 void ContextMenuBuilder::addOrderPartMenu(OrderMenuContext& ctx) const {
@@ -218,5 +218,5 @@ void ContextMenuBuilder::addOrderPartMenu(OrderMenuContext& ctx) const {
     const int id = ctx.id;
     addChoiceSubmenu("Добавить деталь в заказ", "Деталей нет", win->choicesFor(MainWindow::PartsTab),
         [this, id](int partId) { win->applyOrderAction(2, id, partId); });
-    add("Убрать деталь из заказа…", MainWindow::WorkshopStaff, [this] { win->onOrderPart(true); });
+    add("Убрать деталь из заказа…", MainWindow::WorkshopStaff, [this] { win->onOrderItem(1, true); });
 }

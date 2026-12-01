@@ -358,54 +358,48 @@ void MainWindow::onPartStock(bool writeOff) {
         });
 }
 
-void MainWindow::onOrderService(bool remove) {
-    runGuarded(this, [this, remove] {
+void MainWindow::onOrderItem(int kind, bool remove) {
+    runGuarded(this, [this, kind, remove] {
         const int orderId = selectedId(OrdersTab);
-        if (!remove) {
+        if (kind == 0 && !remove) {
             const Order& order = workshop->orders.findById(orderId);
             if (!order.getWatch()) throw InvalidInputException("у заказа нет часов");
             const Watch* w = order.getWatch();
-            Choices watches;
-            watches.push_back({ w->getId(), QString::fromStdString(w->getBrand() + " " + w->getModel()),
+            Choices watches{ { w->getId(), QString::fromStdString(w->getBrand() + " " + w->getModel()),
                                w->getClientId(), QString::fromStdString(w->getMechanismType()),
-                               QString::fromStdString(w->getBrand()) });
+                               QString::fromStdString(w->getBrand()) } };
             OrderDialog dlg({}, watches, {}, true, this);
             if (dlg.exec() != QDialog::Accepted) return;
             workshop->addService(orderId, dlg.getService());
             refreshTab(OrdersTab);
-            return;
         }
-        Choices services;
-        const auto& list = workshop->orders.findById(orderId).getServices();
-        for (std::size_t i = 0; i < list.size(); ++i)
-            services.push_back({ static_cast<int>(i), QString::fromStdString(list[i]->getName()), 0, "", "" });
-        int index = 0;
-        if (!pick("Удалить услугу из заказа", services, index)) return;
-        workshop->removeService(orderId, static_cast<std::size_t>(index));
-        refreshTab(OrdersTab);
-        });
-}
-
-void MainWindow::onOrderPart(bool remove) {
-    runGuarded(this, [this, remove] {
-        const int orderId = selectedId(OrdersTab);
-        if (!remove) {
+        else if (kind == 0) {
+            Choices services;
+            const auto& list = workshop->orders.findById(orderId).getServices();
+            for (std::size_t i = 0; i < list.size(); ++i)
+                services.push_back({ static_cast<int>(i), QString::fromStdString(list[i]->getName()), 0, "", "" });
+            int index = 0;
+            if (!pick("Удалить услугу из заказа", services, index)) return;
+            workshop->removeService(orderId, static_cast<std::size_t>(index));
+            refreshTab(OrdersTab);
+        }
+        else if (!remove) {
             int partId = 0;
             if (!pick("Деталь для заказа", choicesFor(PartsTab), partId)) return;
             applyOrderAction(2, orderId, partId);
-            return;
         }
-        Choices used;
-        for (const Part* p : workshop->orders.findById(orderId).getUsedParts()) {
-            const bool known = std::ranges::any_of(used,
-                [p](const Choice& c) { return c.id == p->getId(); });
-            if (!known) used.push_back({ p->getId(), QString::fromStdString(p->getName()), 0, "", "" });
+        else {
+            Choices used;
+            for (const Part* p : workshop->orders.findById(orderId).getUsedParts()) {
+                if (!std::ranges::any_of(used, [p](const Choice& c) { return c.id == p->getId(); }))
+                    used.push_back({ p->getId(), QString::fromStdString(p->getName()), 0, "", "" });
+            }
+            int partId = 0;
+            if (!pick("Убрать деталь из заказа", used, partId)) return;
+            workshop->removeUsedPart(orderId, partId);
+            refreshTab(OrdersTab);
+            refreshTab(PartsTab);
         }
-        int partId = 0;
-        if (!pick("Убрать деталь из заказа", used, partId)) return;
-        workshop->removeUsedPart(orderId, partId);
-        refreshTab(OrdersTab);
-        refreshTab(PartsTab);
         });
 }
 
