@@ -123,6 +123,12 @@ private:
     void onOrderItem(int kind, bool remove);
     void onAccountAction(int mode);
     void onSessionAction(int mode);
+    void addServiceToOrder(int orderId);
+    void removeServiceFromOrder(int orderId);
+    void addPartToOrder(int orderId);
+    void removePartFromOrder(int orderId);
+    Choices watchChoices(bool onlyWithoutActiveOrder) const;
+    Choices orderChoices(bool onlyOwnOrders) const;
 
     Workshop* workshop;
     SessionData session;
