@@ -108,12 +108,17 @@ private:
     QString detailsHtml(Tab tab, int id) const;
     void showContextMenu(Tab tab, const QPoint& pos);
 
+    void createAccountDialog();
+    void removeAccountDialog();
+    void changePasswordDialog();
     int watchOwnerId(int watchId) const;
     const Order* orderForMenu(int orderId) const;
     void addWatchFor(int clientId);
     void createOrderFor(int clientId, int watchId);
     void applyOrderAction(int mode, int orderId, int value);
 
+    void editRecordForTab(Tab tab);
+    void addRecordForTab(Tab tab);
     void onAddCurrent();
     void onEdit();
     void onDelete();
