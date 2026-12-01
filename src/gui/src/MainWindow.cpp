@@ -751,15 +751,13 @@ void MainWindow::buildOrdersMenu(const ContextMenuHelper& m, bool hasRow, int id
     }
 }
 
-void MainWindow::addOrderTakeAction(const OrderMenuContext& ctx) const {
+void MainWindow::addOrderTakeAction(const OrderMenuContext& ctx) {
     if (session.role != Role::Master || ctx.order->getMaster()) return;
 
     QAction* take = ctx.m.menu->addAction(ctx.order->isComplex()
         ? "Взять заказ (сложный: назначает ресепшен)" : "Взять заказ");
     take->setEnabled(!ctx.order->isComplex());
-    connect(take, &QAction::triggered, this, [this] {
-        const_cast<MainWindow*>(this)->onTakeOrder();
-        });
+    connect(take, &QAction::triggered, this, [this] { onTakeOrder(); });
     ctx.m.separator();
 }
 
