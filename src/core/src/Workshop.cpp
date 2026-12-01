@@ -117,13 +117,13 @@ void Workshop::addMaster(const Master& master) {
 void Workshop::acceptWatch(const Watch& watch) {
     checkRoles(actor.role, { Role::Reception, Role::Admin }, "часы принимает ресепшен");
     checkWatchFields(watch);
-    const Client& owner = clients.findById(watch.getClientId());
+    Client& owner = clients.findById(watch.getClientId());
     const std::string& serial = watch.getSerialNumber();
     if (watches.findIf([&serial](const Watch& w) { return w.getSerialNumber() == serial; }) != watches.end())
         throw InvalidInputException("Серийный номер (такие часы уже приняты)");
     Watch w = watch;
     w.setId(watches.nextId());
-    w.setClient(const_cast<Client*>(&owner));
+    w.setClient(&owner);
     const int id = w.getId();
     watches.add(std::move(w));
     appendLog(actionLog, actor, "Часы приняты",
@@ -144,14 +144,14 @@ void Workshop::updateClient(int id, const Client& client) {
 void Workshop::updateWatch(int id, const Watch& watch) {
     checkRoles(actor.role, { Role::Reception, Role::Admin }, "часы изменяет ресепшен");
     checkWatchFields(watch);
-    const Client& owner = clients.findById(watch.getClientId());
+    Client& owner = clients.findById(watch.getClientId());
     const std::string& serial = watch.getSerialNumber();
     if (watches.findIf([id, &serial](const Watch& w) { return w.getId() != id && w.getSerialNumber() == serial; })
         != watches.end())
         throw InvalidInputException("Серийный номер (такие часы уже приняты)");
     Watch w = watch;
     w.setId(id);
-    w.setClient(const_cast<Client*>(&owner));
+    w.setClient(&owner);
     watches.update(id, w);
     appendLog(actionLog, actor, "Часы изменены",
         std::format("{} {} ({}), id {}", watch.getBrand(), watch.getModel(), serial, id));
@@ -389,10 +389,12 @@ void Workshop::removeUsedPart(int orderId, int partId) {
 
 bool Workshop::isStatusAllowed(Role who, OrderStatus current, OrderStatus next) {
     using enum OrderStatus;
-    if (who == Role::Admin) return true;
-    if (who == Role::Guest) return false;
+    using enum Role;
+
+    if (who == Admin) return true;
+    if (who == Guest) return false;
     if (current == Issued) return false;
-    if (who == Role::Master)
+    if (who == Master)
         return next == Diagnostics || next == InProgress || next == Ready;
     return next == Issued && current == Ready;
 }
@@ -461,8 +463,9 @@ void Workshop::removeAccount(int id) {
     const Account& acc = accounts.findById(id);
     const std::string login = acc.getLogin();
     if (acc.getRole() == Role::Admin) {
-        const auto admins = std::count_if(accounts.begin(), accounts.end(),
-            [](const Account& a) { return a.getRole() == Role::Admin; });
+        const auto admins = std::ranges::count_if(accounts, [](const Account& a) {
+            return a.getRole() == Role::Admin;
+            });
         if (admins <= 1) throw ObjectInUseException("это последний администратор");
     }
     accounts.removeById(id);

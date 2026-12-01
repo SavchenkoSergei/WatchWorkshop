@@ -74,7 +74,7 @@ public:
     void ensureDefaultAccount();
 
     const std::string& getDataDir() const { return storage.getDataDir(); }
-    void saveAll() { storage.saveAll(*this); }
+    void saveAll() const { storage.saveAll(*this); }
     void loadAll() { storage.loadAll(*this); }
 
 private:
