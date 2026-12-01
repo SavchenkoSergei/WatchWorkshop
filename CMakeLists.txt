@@ -37,6 +37,8 @@ if(QT_FOUND)
     add_executable(workshop_gui WIN32
         src/gui/src/main.cpp
         src/gui/src/MainWindow.cpp
+        src/gui/src/ContextMenuBuilder.cpp
+        src/gui/src/MainWindowDialogs.cpp
         src/gui/src/LoginDialog.cpp
         src/gui/src/StatusDelegate.cpp
         src/gui/src/SortProxy.cpp
