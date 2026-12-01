@@ -5,6 +5,7 @@
 #include <QList>
 #include <QMainWindow>
 #include <QMenu>
+#include <QStackedWidget>
 
 #include "Account.h"
 #include "DialogTypes.h"
@@ -100,6 +101,8 @@ private:
     Tab currentTab() const { return static_cast<Tab>(ui.pages->currentIndex()); }
     bool pick(const QString& title, const Choices& choices, int& id);
     Choices choicesFor(Tab tab, bool filterFlag = false) const;
+    int watchOwnerId(int watchId) const;
+    const Order* orderForMenu(int orderId) const;
 
     void refreshTab(Tab tab);
     void refreshAll();

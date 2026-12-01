@@ -65,7 +65,7 @@ void ContextMenuBuilder::buildWatchesMenu(bool hasRow, int id) const {
     add("Принять часы", MainWindow::FrontDesk, [this] { win->addWatchFor(0); });
     if (!hasRow) return;
 
-    const int owner = win->workshop->watches.findById(id).getClientId();
+    const int owner = win->watchOwnerId(id);
     add("Подробнее (неисправность)", MainWindow::Staff, [this] { win->showDetails(MainWindow::WatchesTab); });
     add("Создать заказ на эти часы…", MainWindow::FrontDesk, [this, owner, id] { win->createOrderFor(owner, id); });
     add("Редактировать", MainWindow::FrontDesk, [this] { win->onEdit(); });
@@ -104,7 +104,7 @@ void ContextMenuBuilder::buildPartsMenu(bool hasRow, int id) const {
 
 void ContextMenuBuilder::buildOrdersMenu(bool hasRow, int id, int column) {
     using enum OrderStatus;
-    const Order* order = hasRow ? &win->workshop->orders.findById(id) : nullptr;
+    const Order* order = hasRow ? win->orderForMenu(id) : nullptr;
     const bool finished = order && order->getStatus() >= Ready;
     const bool issued = order && order->getStatus() == Issued;
 

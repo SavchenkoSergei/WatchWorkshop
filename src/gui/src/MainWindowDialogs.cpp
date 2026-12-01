@@ -44,6 +44,14 @@ void MainWindow::guarded(F&& action) {
     }
 }
 
+int MainWindow::watchOwnerId(int watchId) const {
+    return workshop->watches.findById(watchId).getClientId();
+}
+
+const Order* MainWindow::orderForMenu(int orderId) const {
+    return &workshop->orders.findById(orderId);
+}
+
 int MainWindow::selectedId(Tab tab) const {
     const QModelIndex index = ui.tables[tab]->currentIndex();
     if (!index.isValid()) throw InvalidInputException("не выбрана строка в таблице");

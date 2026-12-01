@@ -334,11 +334,11 @@ bool MainWindow::ownsOrder(int orderId) const {
 void MainWindow::createMenus() {
     auto addAction = [this](QMenu* menu, const QString& title, const std::function<void()>& slot,
         int who, const QKeySequence& shortcut = QKeySequence()) {
-        if (!allowed(who)) return;
-        QAction* action = menu->addAction(title);
-        if (!shortcut.isEmpty()) action->setShortcut(shortcut);
-        connect(action, &QAction::triggered, this, [slot] { slot(); });
-    };
+            if (!allowed(who)) return;
+            QAction* action = menu->addAction(title);
+            if (!shortcut.isEmpty()) action->setShortcut(shortcut);
+            connect(action, &QAction::triggered, this, [slot] { slot(); });
+        };
 
     auto file = std::make_unique<QMenu>("Файл", this);
     if (allowed(Staff)) {
