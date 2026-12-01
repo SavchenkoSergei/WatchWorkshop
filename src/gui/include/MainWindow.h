@@ -72,7 +72,7 @@ private:
     };
 
     struct OrderMenuContext {
-        ContextMenuHelper& m;
+        const ContextMenuHelper& m;
         const Order* order;
         int id;
         bool hasRow;
@@ -127,11 +127,11 @@ private:
     static constexpr int WorkshopStaff = ForMaster | ForAdmin;
     static constexpr int AdminOnly = ForAdmin;
 
-    void buildClientsMenu(ContextMenuHelper& m, bool hasRow, int id);
-    void buildWatchesMenu(ContextMenuHelper& m, bool hasRow, int id);
-    void buildMastersMenu(ContextMenuHelper& m, bool hasRow, int id);
-    void buildPartsMenu(ContextMenuHelper& m, bool hasRow, int id);
-    void buildOrdersMenu(ContextMenuHelper& m, bool hasRow, int id, int column);
+    void buildClientsMenu(const ContextMenuHelper& m, bool hasRow, int id);
+    void buildWatchesMenu(const ContextMenuHelper& m, bool hasRow, int id);
+    void buildMastersMenu(const ContextMenuHelper& m, bool hasRow, int id);
+    void buildPartsMenu(const ContextMenuHelper& m, bool hasRow, int id);
+    void buildOrdersMenu(const ContextMenuHelper& m, bool hasRow, int id, int column);
 
     void addOrderTakeAction(OrderMenuContext& ctx);
     void addOrderStatusMenu(OrderMenuContext& ctx);
@@ -140,7 +140,7 @@ private:
     void addOrderPartMenu(OrderMenuContext& ctx);
 
     void onAddClient();
-    void onAddWatch() const;
+    void onAddWatch();
     void onAddMaster();
     void onAddPart();
     void onAddCurrent();
@@ -162,7 +162,7 @@ private:
     void onChangePassword();
     void onSwitchUser();
     void onToggleTheme();
-    void onOpenDataFolder();
+    void onOpenDataFolder() const;
     void showError(const WorkshopException& e);
 
     void addWatchFor(int clientId);

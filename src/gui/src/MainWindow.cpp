@@ -69,9 +69,10 @@ namespace {
     }
 
     Role parseRoleChoice(const QString& chosen) {
-        if (chosen == "Мастер") return Role::Master;
-        if (chosen == "Ресепшен") return Role::Reception;
-        return Role::Admin;
+        using enum Role;
+        if (chosen == "Мастер") return Master;
+        if (chosen == "Ресепшен") return Reception;
+        return Admin;
     }
 
 }  // namespace
@@ -313,14 +314,18 @@ int MainWindow::addPermission(Tab tab) const {
 }
 
 bool MainWindow::pageVisible(Tab tab) const {
-    if (tab == LogTab) return session.role == Role::Admin;
-    if (session.role == Role::Reception || session.role == Role::Admin) return true;
+    using enum Role;
+    if (tab == LogTab) return session.role == Admin;
+    if (session.role == Reception || session.role == Admin) return true;
     return tab == OrdersTab || tab == WatchesTab || tab == PartsTab;
 }
 
 void MainWindow::updateSummary() {
     using enum OrderStatus;
-    int total = 0, working = 0, overdue = 0, ready = 0;
+    int total = 0;
+    int working = 0;
+    int overdue = 0;
+    int ready = 0;
     const std::string today = dates::today();
     for (const Order& o : workshop->orders) {
         ++total;
@@ -337,12 +342,13 @@ void MainWindow::updateSummary() {
 MainWindow::Tab MainWindow::currentTab() const { return static_cast<Tab>(ui.pages->currentIndex()); }
 
 bool MainWindow::allowed(int who) const {
+    using enum Role;
     int bit = 0;
     switch (session.role) {
-    case Role::Guest:     bit = ForGuest; break;
-    case Role::Master:    bit = ForMaster; break;
-    case Role::Reception: bit = ForReception; break;
-    case Role::Admin:     bit = ForAdmin; break;
+    case Guest:     bit = ForGuest; break;
+    case Master:    bit = ForMaster; break;
+    case Reception: bit = ForReception; break;
+    case Admin:     bit = ForAdmin; break;
     }
     return (who & bit) != 0;
 }
@@ -364,8 +370,8 @@ void MainWindow::attach(QMenu* rawMenu) const {
 void MainWindow::addMenuAction(QMenu* menu, const QString& title, const std::function<void()>& actionSlot,
     int who, const QKeySequence& shortcut) const {
     if (!allowed(who)) return;
-    QAction* action = menu->addAction(title);
-    if (!shortcut.isEmpty()) action->setShortcut(shortcut);
+    const auto* action = menu->addAction(title);
+    if (!shortcut.isEmpty()) const_cast<QAction*>(action)->setShortcut(shortcut);
     connect(action, &QAction::triggered, this, [actionSlot] { actionSlot(); });
 }
 
@@ -659,7 +665,7 @@ void MainWindow::showContextMenu(Tab tab, const QPoint& pos) {
     }
 }
 
-void MainWindow::buildClientsMenu(ContextMenuHelper& m, bool hasRow, int id) {
+void MainWindow::buildClientsMenu(const ContextMenuHelper& m, bool hasRow, int id) {
     m.add("Добавить клиента", FrontDesk, [this] { onAddClient(); });
     if (!hasRow) return;
 
@@ -669,7 +675,7 @@ void MainWindow::buildClientsMenu(ContextMenuHelper& m, bool hasRow, int id) {
     m.add("Удалить", AdminOnly, [this] { onDelete(); });
 }
 
-void MainWindow::buildWatchesMenu(ContextMenuHelper& m, bool hasRow, int id) {
+void MainWindow::buildWatchesMenu(const ContextMenuHelper& m, bool hasRow, int id) {
     m.add("Принять часы", FrontDesk, [this] { onAddWatch(); });
     if (!hasRow) return;
 
@@ -681,7 +687,7 @@ void MainWindow::buildWatchesMenu(ContextMenuHelper& m, bool hasRow, int id) {
     m.add("Удалить", AdminOnly, [this] { onDelete(); });
 }
 
-void MainWindow::buildMastersMenu(ContextMenuHelper& m, bool hasRow, int id) {
+void MainWindow::buildMastersMenu(const ContextMenuHelper& m, bool hasRow, int id) {
     m.add("Добавить мастера", AdminOnly, [this] { onAddMaster(); });
     if (!hasRow) return;
 
@@ -694,7 +700,7 @@ void MainWindow::buildMastersMenu(ContextMenuHelper& m, bool hasRow, int id) {
     m.add("Удалить", AdminOnly, [this] { onDelete(); });
 }
 
-void MainWindow::buildPartsMenu(ContextMenuHelper& m, bool hasRow, int id) {
+void MainWindow::buildPartsMenu(const ContextMenuHelper& m, bool hasRow, int id) {
     m.add("Добавить деталь", FrontDesk, [this] { onAddPart(); });
     if (!hasRow) return;
 
@@ -710,7 +716,7 @@ void MainWindow::buildPartsMenu(ContextMenuHelper& m, bool hasRow, int id) {
     m.add("Удалить", AdminOnly, [this] { onDelete(); });
 }
 
-void MainWindow::buildOrdersMenu(ContextMenuHelper& m, bool hasRow, int id, int column) {
+void MainWindow::buildOrdersMenu(const ContextMenuHelper& m, bool hasRow, int id, int column) {
     using enum OrderStatus;
     const Order* order = hasRow ? &workshop->orders.findById(id) : nullptr;
     const bool finished = order && order->getStatus() >= Ready;
@@ -748,9 +754,9 @@ void MainWindow::buildOrdersMenu(ContextMenuHelper& m, bool hasRow, int id, int 
 void MainWindow::addOrderTakeAction(OrderMenuContext& ctx) {
     if (session.role != Role::Master || ctx.order->getMaster()) return;
 
-    const auto* take = ctx.m.menu->addAction(ctx.order->isComplex()
+    QAction* take = ctx.m.menu->addAction(ctx.order->isComplex()
         ? "Взять заказ (сложный: назначает ресепшен)" : "Взять заказ");
-    const_cast<QAction*>(take)->setEnabled(!ctx.order->isComplex());
+    take->setEnabled(!ctx.order->isComplex());
     connect(take, &QAction::triggered, this, [this] { onTakeOrder(); });
     ctx.m.separator();
 }
@@ -777,7 +783,7 @@ void MainWindow::addOrderStatusMenu(OrderMenuContext& ctx) {
 
     const int id = ctx.id;
     for (const auto status : options) {
-        QAction* action = sub->addAction(QString::fromStdString(statusToString(status)));
+        const auto* action = sub->addAction(QString::fromStdString(statusToString(status)));
         connect(action, &QAction::triggered, this, [this, id, status] { applyStatus(id, status); });
     }
 }
@@ -834,7 +840,7 @@ void MainWindow::onAddClient() {
         });
 }
 
-void MainWindow::onAddWatch() const { const_cast<MainWindow*>(this)->addWatchFor(0); }
+void MainWindow::onAddWatch() { addWatchFor(0); }
 
 void MainWindow::onAddMaster() {
     guarded([this] {
@@ -1110,7 +1116,7 @@ void MainWindow::onToggleTheme() {
     QSettings("WatchWorkshop", "WatchWorkshop").setValue("darkTheme", session.darkTheme);
 }
 
-void MainWindow::onOpenDataFolder() {
+void MainWindow::onOpenDataFolder() const {
     const QString path = QString::fromStdString(workshop->getDataDir());
     QDir().mkpath(path);
     QDesktopServices::openUrl(QUrl::fromLocalFile(path));
