@@ -133,7 +133,7 @@ private:
     void buildPartsMenu(const ContextMenuHelper& m, bool hasRow, int id);
     void buildOrdersMenu(const ContextMenuHelper& m, bool hasRow, int id, int column);
 
-    void addOrderTakeAction(OrderMenuContext& ctx);
+    void addOrderTakeAction(const OrderMenuContext& ctx) const;
     void addOrderStatusMenu(OrderMenuContext& ctx);
     void addOrderMasterMenu(OrderMenuContext& ctx);
     void addOrderServiceMenu(OrderMenuContext& ctx);

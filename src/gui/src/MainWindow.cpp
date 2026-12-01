@@ -370,8 +370,8 @@ void MainWindow::attach(QMenu* rawMenu) const {
 void MainWindow::addMenuAction(QMenu* menu, const QString& title, const std::function<void()>& actionSlot,
     int who, const QKeySequence& shortcut) const {
     if (!allowed(who)) return;
-    const auto* action = menu->addAction(title);
-    if (!shortcut.isEmpty()) const_cast<QAction*>(action)->setShortcut(shortcut);
+    QAction* action = menu->addAction(title);
+    if (!shortcut.isEmpty()) action->setShortcut(shortcut);
     connect(action, &QAction::triggered, this, [actionSlot] { actionSlot(); });
 }
 
@@ -751,13 +751,15 @@ void MainWindow::buildOrdersMenu(const ContextMenuHelper& m, bool hasRow, int id
     }
 }
 
-void MainWindow::addOrderTakeAction(OrderMenuContext& ctx) {
+void MainWindow::addOrderTakeAction(const OrderMenuContext& ctx) const {
     if (session.role != Role::Master || ctx.order->getMaster()) return;
 
     QAction* take = ctx.m.menu->addAction(ctx.order->isComplex()
         ? "Взять заказ (сложный: назначает ресепшен)" : "Взять заказ");
     take->setEnabled(!ctx.order->isComplex());
-    connect(take, &QAction::triggered, this, [this] { onTakeOrder(); });
+    connect(take, &QAction::triggered, this, [this] {
+        const_cast<MainWindow*>(this)->onTakeOrder();
+        });
     ctx.m.separator();
 }
 
