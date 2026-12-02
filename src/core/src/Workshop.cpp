@@ -201,20 +201,22 @@ void Workshop::updatePart(int id, const Part& part) {
         std::format("{} (id {}), остаток {}", part.getName(), id, part.getQuantity()));
 }
 
-void Workshop::restockPart(int partId, int qty) {
-    checkRoles(actor.role, { Role::Reception, Role::Admin }, "партии принимает ресепшен");
-    Part& part = parts.findById(partId);
-    part.addStock(qty);
-    appendLog(actionLog, actor, "Деталь: приём партии",
-        std::format("{}, количество +{}, остаток {}", part.getName(), qty, part.getQuantity()));
-}
-
-void Workshop::writeOffPart(int partId, int qty) {
-    checkRoles(actor.role, { Role::Master, Role::Admin }, "детали списывает мастер");
-    Part& part = parts.findById(partId);
-    part.writeOff(qty);
-    appendLog(actionLog, actor, "Деталь списана",
-        std::format("{}, количество {}, остаток {}", part.getName(), qty, part.getQuantity()));
+void Workshop::adjustPartStock(int partId, int delta) {
+    if (delta > 0) {
+        checkRoles(actor.role, { Role::Reception, Role::Admin }, "партии принимает ресепшен");
+        Part& part = parts.findById(partId);
+        part.addStock(delta);
+        appendLog(actionLog, actor, "Деталь: приём партии",
+            std::format("{}, количество +{}, остаток {}", part.getName(), delta, part.getQuantity()));
+    }
+    else if (delta < 0) {
+        checkRoles(actor.role, { Role::Master, Role::Admin }, "детали списывает мастер");
+        Part& part = parts.findById(partId);
+        const int qty = -delta;
+        part.writeOff(qty);
+        appendLog(actionLog, actor, "Деталь списана",
+            std::format("{}, количество {}, остаток {}", part.getName(), qty, part.getQuantity()));
+    }
 }
 
 void Workshop::removeClient(int id) {

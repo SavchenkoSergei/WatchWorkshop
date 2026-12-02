@@ -377,8 +377,7 @@ void MainWindow::onPartStock(bool writeOff) {
         const int qty = QInputDialog::getInt(this,
             writeOff ? "Списание" : "Приём партии", "Количество:", 1, 1, 100000, 1, &ok);
         if (!ok) return;
-        if (writeOff) workshop->writeOffPart(partId, qty);
-        else workshop->restockPart(partId, qty);
+        workshop->adjustPartStock(partId, writeOff ? -qty : qty);
         refreshTab(PartsTab);
         });
 }

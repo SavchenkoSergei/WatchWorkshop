@@ -46,8 +46,7 @@ public:
 
     bool addPart(const Part& part);
     void updatePart(int id, const Part& part);
-    void restockPart(int partId, int qty);
-    void writeOffPart(int partId, int qty);
+    void adjustPartStock(int partId, int delta);
 
     void removeClient(int id);
     void removeWatch(int id);
