@@ -11,6 +11,7 @@
 #include "DialogTypes.h"
 #include "Exceptions.h"
 #include "OrderStatus.h"
+#include "MainWindowDialogs.h"
 
 class QAbstractItemModel;
 class ClientTableModel;
@@ -41,6 +42,7 @@ protected:
 
 private:
     friend class ContextMenuBuilder;
+    friend class MainWindowDialogs;
 
     struct SessionData {
         Role role;
@@ -104,21 +106,14 @@ private:
 
     void refreshTab(Tab tab);
     void refreshAll();
-    void showDetails(Tab tab);
-    QString detailsHtml(Tab tab, int id) const;
     void showContextMenu(Tab tab, const QPoint& pos);
 
-    void createAccountDialog();
-    void removeAccountDialog();
-    void changePasswordDialog();
     int watchOwnerId(int watchId) const;
     const Order* orderForMenu(int orderId) const;
     void addWatchFor(int clientId);
     void createOrderFor(int clientId, int watchId);
     void applyOrderAction(int mode, int orderId, int value);
 
-    void editRecordForTab(Tab tab);
-    void addRecordForTab(Tab tab);
     void onAddCurrent();
     void onEdit();
     void onDelete();
@@ -126,12 +121,7 @@ private:
     void onChangeStatus();
     void onPartStock(bool writeOff);
     void onOrderItem(int kind, bool remove);
-    void onAccountAction(int mode);
     void onSessionAction(int mode);
-    void addServiceToOrder(int orderId);
-    void removeServiceFromOrder(int orderId);
-    void addPartToOrder(int orderId);
-    void removePartFromOrder(int orderId);
     Choices watchChoices(bool onlyWithoutActiveOrder) const;
     Choices orderChoices(bool onlyOwnOrders) const;
 
@@ -139,4 +129,5 @@ private:
     SessionData session;
     UiData ui;
     ModelData models;
+    MainWindowDialogs dialogController;
 };

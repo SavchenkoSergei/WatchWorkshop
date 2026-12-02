@@ -66,7 +66,7 @@ void ContextMenuBuilder::buildWatchesMenu(bool hasRow, int id) const {
     if (!hasRow) return;
 
     const int owner = win->watchOwnerId(id);
-    add("Подробнее (неисправность)", MainWindow::Staff, [this] { win->showDetails(MainWindow::WatchesTab); });
+    add("Подробнее (неисправность)", MainWindow::Staff, [this] { win->dialogController.showDetails(static_cast<int>(MainWindow::WatchesTab)); });
     add("Создать заказ на эти часы…", MainWindow::FrontDesk, [this, owner, id] { win->createOrderFor(owner, id); });
     add("Редактировать", MainWindow::FrontDesk, [this] { win->onEdit(); });
     separator();
@@ -111,7 +111,7 @@ void ContextMenuBuilder::buildOrdersMenu(bool hasRow, int id, int column) {
     OrderMenuContext ctx{ order, id, hasRow, hasRow && win->ownsOrder(id) };
 
     if (hasRow) {
-        add("Подробнее (неисправность, услуги)", MainWindow::Staff, [this] { win->showDetails(MainWindow::OrdersTab); });
+        add("Подробнее (неисправность, услуги)", MainWindow::Staff, [this] { win->dialogController.showDetails(static_cast<int>(MainWindow::OrdersTab)); });
         separator();
 
         if (!finished) {

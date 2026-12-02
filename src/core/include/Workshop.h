@@ -93,4 +93,6 @@ private:
     friend class Watch;
     friend class MainWindow;
     friend class WorkshopTests;
+    friend class DialogController;
+    friend class MainWindowDialogs;
 };

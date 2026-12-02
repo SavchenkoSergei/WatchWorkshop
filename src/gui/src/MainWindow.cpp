@@ -71,7 +71,8 @@ namespace {
 MainWindow::MainWindow(Workshop* workshop, Role role, int accountId, const QString& userName,
     int masterId, QWidget* parent)
     : QMainWindow(parent), workshop(workshop),
-    session{ role, accountId, userName, masterId, false, loadDarkThemeSetting(), false, {}, {} } {
+    session{ role, accountId, userName, masterId, false, loadDarkThemeSetting(), false, {}, {} },
+    dialogController(*this) {
     setWindowTitle("Часовая мастерская — " + session.userName + " (" +
         QString::fromStdString(roleToString(session.role)) + ")");
     resize(1250, 700);
@@ -258,7 +259,7 @@ QTableView* MainWindow::addTable(QAbstractItemModel* model, Tab tab) {
     connect(view.get(), &QWidget::customContextMenuRequested, this,
         [this, tab](const QPoint& pos) { showContextMenu(tab, pos); });
     connect(view.get(), &QTableView::doubleClicked, this, [this, tab](const QModelIndex&) {
-        if (tab == OrdersTab || tab == WatchesTab) showDetails(tab);
+        if (tab == OrdersTab || tab == WatchesTab) dialogController.showDetails(static_cast<int>(tab));
         });
     if (tab == OrdersTab) {
         auto delegate = std::make_unique<StatusDelegate>(view.get());
@@ -350,7 +351,7 @@ void MainWindow::createMenus() {
             });
     }
     addAction(file.get(), "Открыть папку с данными", [this] { onSessionAction(2); }, Staff);
-    addAction(file.get(), "Сменить пароль…", [this] { onAccountAction(2); }, Staff);
+    addAction(file.get(), "Сменить пароль…", [this] { dialogController.onAccountAction(2); }, Staff);
     file->addSeparator();
     addAction(file.get(), "Сменить тему (светлая / тёмная)", [this] { onSessionAction(1); }, Everyone,
         QKeySequence("Ctrl+D"));
@@ -361,8 +362,8 @@ void MainWindow::createMenus() {
     if (!file->isEmpty()) menuBar()->addMenu(file.release());
 
     auto staff = std::make_unique<QMenu>("Сотрудники", this);
-    addAction(staff.get(), "Создать учётную запись…", [this] { onAccountAction(0); }, AdminOnly);
-    addAction(staff.get(), "Удалить учётную запись…", [this] { onAccountAction(1); }, AdminOnly);
+    addAction(staff.get(), "Создать учётную запись…", [this] { dialogController.onAccountAction(0); }, AdminOnly);
+    addAction(staff.get(), "Удалить учётную запись…", [this] { dialogController.onAccountAction(1); }, AdminOnly);
     if (!staff->isEmpty()) menuBar()->addMenu(staff.release());
 }
 
