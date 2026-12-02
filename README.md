@@ -76,3 +76,5 @@ Ctrl+D сменить тему · Ctrl+L сменить пользователя
 - Телефоны автоматически приводятся к виду «+375 XX XXX XXXX».
 - Стоимость услуги: C = B·(1 + 0,2·S) + X, срок: T = S + Y
   (B — цена из каталога с учётом марки; кварц: X = 0, Y = 0; механика: X = 25·R, Y = R; хронограф: X = 40·N, Y = N).
+
+[Ссылка на SonarQube Cloud](https://sonarcloud.io/project/overview?id=SavchenkoSergei_WatchWorkshop)
