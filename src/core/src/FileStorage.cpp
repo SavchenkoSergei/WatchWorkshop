@@ -30,7 +30,7 @@ void FileStorage::load(Repository<T, C>& repo, const std::string& file) const {
     std::size_t n = 0;
     if (!(in >> n)) throw FileCorruptedException(file);
     for (std::size_t i = 0; i < n; ++i) {
-        T item;
+        T item{};
         if (!(in >> item)) throw FileCorruptedException(file);
         repo.add(std::move(item));
     }
