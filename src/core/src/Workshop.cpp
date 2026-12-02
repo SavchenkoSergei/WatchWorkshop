@@ -202,15 +202,17 @@ void Workshop::updatePart(int id, const Part& part) {
 }
 
 void Workshop::adjustPartStock(int partId, int delta) {
+    using enum Role;
+
     if (delta > 0) {
-        checkRoles(actor.role, { Role::Reception, Role::Admin }, "партии принимает ресепшен");
+        checkRoles(actor.role, { Reception, Admin }, "партии принимает ресепшен");
         Part& part = parts.findById(partId);
         part.addStock(delta);
         appendLog(actionLog, actor, "Деталь: приём партии",
             std::format("{}, количество +{}, остаток {}", part.getName(), delta, part.getQuantity()));
     }
     else if (delta < 0) {
-        checkRoles(actor.role, { Role::Master, Role::Admin }, "детали списывает мастер");
+        checkRoles(actor.role, { Master, Admin }, "детали списывает мастер");
         Part& part = parts.findById(partId);
         const int qty = -delta;
         part.writeOff(qty);
