@@ -134,8 +134,7 @@ Choices MainWindow::choicesFor(Tab tab, bool filterFlag) const {
 }
 
 QString MainWindowDialogs::detailsHtml(int tabIndex, int id) const {
-    const auto tab = static_cast<MainWindow::Tab>(tabIndex);
-    if (tab == MainWindow::WatchesTab) {
+    if (const auto tab = static_cast<MainWindow::Tab>(tabIndex); tab == MainWindow::WatchesTab) {
         const Watch& w = mainWindow.workshop->watches.findById(id);
         QString html = "<h3>Часы: " + QString::fromStdString(w.getBrand() + " " + w.getModel()).toHtmlEscaped() + "</h3><p>";
         if (mainWindow.session.role != Role::Guest && w.getClient())
