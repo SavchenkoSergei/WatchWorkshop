@@ -20,8 +20,7 @@ int main(int argc, char* argv[]) {
     }
     catch (const WorkshopException& e) {
         QMessageBox::warning(nullptr, "Загрузка данных",
-            QString::fromUtf8(e.what()) +
-            "\nФайлы данных переименованы в *.bak. Программа продолжит работу с пустыми данными.");
+            QString::fromUtf8(e.what()) + "\nФайлы данных переименованы в *.bak. Программа продолжит работу с пустыми данными.");
     }
     workshop.ensureDefaultAccount();
 
@@ -33,8 +32,7 @@ int main(int argc, char* argv[]) {
         QString name = "Гость";
         if (!login.isGuest()) {
             try {
-                Account account = workshop.login(login.getLogin().toStdString(),
-                    login.getPassword().toStdString());
+                Account account = workshop.login(login.getLogin().toStdString(), login.getPassword().toStdString());
                 role = account.getRole();
                 accountId = account.getId();
                 masterId = account.getMasterId();

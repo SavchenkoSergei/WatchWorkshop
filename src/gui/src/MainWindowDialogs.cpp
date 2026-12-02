@@ -43,7 +43,7 @@ namespace {
         }
     }
 
-}  // namespace
+}
 
 MainWindowDialogs::MainWindowDialogs(MainWindow& mainWindow)
     : mainWindow(mainWindow) {}

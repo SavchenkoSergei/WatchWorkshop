@@ -11,7 +11,8 @@
 #include "QuartzRepairService.h"
 
 Service::Service(std::string name, double baseCost, int complexity)
-    : name_(std::move(name)), baseCost_(baseCost), complexity_(complexity) {
+    : name_(std::move(name)), baseCost_(baseCost), complexity_(complexity) 
+{
     if (name_.empty()) throw InvalidInputException("name");
     if (baseCost_ < 0) throw InvalidInputException("baseCost");
     if (complexity < 1 || complexity > 5) throw InvalidInputException("complexity");

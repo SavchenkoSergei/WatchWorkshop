@@ -65,8 +65,7 @@ namespace {
             throw AccessDeniedException(std::string(action));
     }
 
-    void checkOrderAccess(const Workshop::Actor& actor, const Order& order,
-                          std::initializer_list<Role> roles, std::string_view action) {
+    void checkOrderAccess(const Workshop::Actor& actor, const Order& order, std::initializer_list<Role> roles, std::string_view action) {
         if (actor.role == Role::Master) {
             if (!order.getMaster() || order.getMaster()->getId() != actor.masterId)
                 throw AccessDeniedException(
@@ -76,13 +75,10 @@ namespace {
         checkRoles(actor.role, roles, action);
     }
 
-    void appendLog(LogRepo& actionLog, const Workshop::Actor& actor,
-                   std::string_view action, const std::string& details) {
-        actionLog.add(LogEntry(actionLog.nextId(), dates::now(), actor.login, actor.role,
-                               std::string(action), details));
+    void appendLog(LogRepo& actionLog, const Workshop::Actor& actor, std::string_view action, const std::string& details) {
+        actionLog.add(LogEntry(actionLog.nextId(), dates::now(), actor.login, actor.role, std::string(action), details));
     }
-
-}  // namespace
+}
 
 Workshop::Workshop(std::string dataDir) : storage(std::move(dataDir)) {}
 
@@ -106,12 +102,10 @@ void Workshop::addClient(const Client& client) {
 void Workshop::addMaster(const Master& master) {
     checkRoles(actor.role, { Role::Admin }, "мастеров добавляет администратор");
     checkMaster(master);
-    Master m(masters.nextId(), master.getLastName(), master.getFirstName(), master.getSpecialization(),
-        validation::formatPhone(master.getPhone()));
+    Master m(masters.nextId(), master.getLastName(), master.getFirstName(), master.getSpecialization(), validation::formatPhone(master.getPhone()));
     const int id = m.getId();
     masters.add(std::move(m));
-    appendLog(actionLog, actor, "Мастер добавлен",
-        std::format("{} (id {})", personName(master.getLastName(), master.getFirstName()), id));
+    appendLog(actionLog, actor, "Мастер добавлен", std::format("{} (id {})", personName(master.getLastName(), master.getFirstName()), id));
 }
 
 void Workshop::acceptWatch(const Watch& watch) {
@@ -126,19 +120,16 @@ void Workshop::acceptWatch(const Watch& watch) {
     w.setClient(&owner);
     const int id = w.getId();
     watches.add(std::move(w));
-    appendLog(actionLog, actor, "Часы приняты",
-        std::format("{} {} ({}), владелец: {}, id {}", watch.getBrand(), watch.getModel(), serial,
-            personName(owner.getLastName(), owner.getFirstName()), id));
+    appendLog(actionLog, actor, "Часы приняты", std::format("{} {} ({}), владелец: {}, id {}", watch.getBrand(), watch.getModel(), serial,
+        personName(owner.getLastName(), owner.getFirstName()), id));
 }
 
 void Workshop::updateClient(int id, const Client& client) {
     checkRoles(actor.role, { Role::Reception, Role::Admin }, "клиентов изменяет ресепшен");
     checkClient(client);
-    Client c(id, client.getLastName(), client.getFirstName(),
-        validation::formatPhone(client.getPhone()), client.getEmail());
+    Client c(id, client.getLastName(), client.getFirstName(), validation::formatPhone(client.getPhone()), client.getEmail());
     clients.update(id, c);
-    appendLog(actionLog, actor, "Клиент изменён",
-        std::format("{} (id {})", personName(client.getLastName(), client.getFirstName()), id));
+    appendLog(actionLog, actor, "Клиент изменён", std::format("{} (id {})", personName(client.getLastName(), client.getFirstName()), id));
 }
 
 void Workshop::updateWatch(int id, const Watch& watch) {
@@ -153,8 +144,7 @@ void Workshop::updateWatch(int id, const Watch& watch) {
     w.setId(id);
     w.setClient(&owner);
     watches.update(id, w);
-    appendLog(actionLog, actor, "Часы изменены",
-        std::format("{} {} ({}), id {}", watch.getBrand(), watch.getModel(), serial, id));
+    appendLog(actionLog, actor, "Часы изменены", std::format("{} {} ({}), id {}", watch.getBrand(), watch.getModel(), serial, id));
 }
 
 void Workshop::updateMaster(int id, const Master& master) {
@@ -163,8 +153,7 @@ void Workshop::updateMaster(int id, const Master& master) {
     Master m(id, master.getLastName(), master.getFirstName(), master.getSpecialization(),
         validation::formatPhone(master.getPhone()));
     masters.update(id, m);
-    appendLog(actionLog, actor, "Мастер изменён",
-        std::format("{} (id {})", personName(master.getLastName(), master.getFirstName()), id));
+    appendLog(actionLog, actor, "Мастер изменён", std::format("{} (id {})", personName(master.getLastName(), master.getFirstName()), id));
 }
 
 bool Workshop::addPart(const Part& part) {
@@ -178,16 +167,14 @@ bool Workshop::addPart(const Part& part) {
         same != parts.end()) {
         if (part.getQuantity() <= 0) throw InvalidInputException("Количество (укажите, сколько привезли)");
         same->addStock(part.getQuantity());
-        appendLog(actionLog, actor, "Деталь: приём партии (уже была на складе)",
-            std::format("{}, количество +{}, остаток {}", same->getName(), part.getQuantity(),
-                same->getQuantity()));
+        appendLog(actionLog, actor, "Деталь: приём партии (уже была на складе)", std::format("{}, количество +{}, остаток {}", 
+            same->getName(), part.getQuantity(), same->getQuantity()));
         return true;
     }
     Part p = part;
     p.setId(parts.nextId());
     parts.add(std::move(p));
-    appendLog(actionLog, actor, "Деталь добавлена",
-        std::format("{}, количество {}", part.getName(), part.getQuantity()));
+    appendLog(actionLog, actor, "Деталь добавлена", std::format("{}, количество {}", part.getName(), part.getQuantity()));
     return false;
 }
 
@@ -197,8 +184,7 @@ void Workshop::updatePart(int id, const Part& part) {
     Part p = part;
     p.setId(id);
     parts.update(id, p);
-    appendLog(actionLog, actor, "Деталь изменена",
-        std::format("{} (id {}), остаток {}", part.getName(), id, part.getQuantity()));
+    appendLog(actionLog, actor, "Деталь изменена", std::format("{} (id {}), остаток {}", part.getName(), id, part.getQuantity()));
 }
 
 void Workshop::adjustPartStock(int partId, int delta) {
@@ -208,16 +194,14 @@ void Workshop::adjustPartStock(int partId, int delta) {
         checkRoles(actor.role, { Reception, Admin }, "партии принимает ресепшен");
         Part& part = parts.findById(partId);
         part.addStock(delta);
-        appendLog(actionLog, actor, "Деталь: приём партии",
-            std::format("{}, количество +{}, остаток {}", part.getName(), delta, part.getQuantity()));
+        appendLog(actionLog, actor, "Деталь: приём партии", std::format("{}, количество +{}, остаток {}", part.getName(), delta, part.getQuantity()));
     }
     else if (delta < 0) {
         checkRoles(actor.role, { Master, Admin }, "детали списывает мастер");
         Part& part = parts.findById(partId);
         const int qty = -delta;
         part.writeOff(qty);
-        appendLog(actionLog, actor, "Деталь списана",
-            std::format("{}, количество {}, остаток {}", part.getName(), qty, part.getQuantity()));
+        appendLog(actionLog, actor, "Деталь списана", std::format("{}, количество {}, остаток {}", part.getName(), qty, part.getQuantity()));
     }
 }
 
@@ -270,8 +254,7 @@ void Workshop::removePart(int id) {
         throw ObjectInUseException("деталь используется в заказе");
     const int left = part.getQuantity();
     parts.removeById(id);
-    appendLog(actionLog, actor, "Деталь удалена",
-        std::format("{}, остаток на момент удаления {}", name, left));
+    appendLog(actionLog, actor, "Деталь удалена", std::format("{}, остаток на момент удаления {}", name, left));
 }
 
 void Workshop::removeOrder(int id) {
@@ -314,8 +297,7 @@ int Workshop::createOrder(int clientId, int watchId, int masterId, std::shared_p
     orders.add(Order(id, &client, &watch, master, std::move(service), dates::today()));
     appendLog(actionLog, actor, "Заказ создан",
         std::format("заказ №{}: {} {}, клиент {}, услуга: {}", id, watch.getBrand(),
-            watch.getModel(), personName(client.getLastName(), client.getFirstName()),
-            serviceName));
+            watch.getModel(), personName(client.getLastName(), client.getFirstName()), serviceName));
     return id;
 }
 
@@ -325,9 +307,7 @@ void Workshop::assignMaster(int orderId, int masterId) {
     requireEditable(order);
     Master& master = masters.findById(masterId);
     order.assignMaster(&master);
-    appendLog(actionLog, actor, "Мастер назначен",
-        std::format("{}: {}", orderLabel(order),
-            personName(master.getLastName(), master.getFirstName())));
+    appendLog(actionLog, actor, "Мастер назначен", std::format("{}: {}", orderLabel(order), personName(master.getLastName(), master.getFirstName())));
 }
 
 void Workshop::takeOrder(int orderId) {
@@ -340,20 +320,16 @@ void Workshop::takeOrder(int orderId) {
     if (order.isComplex())
         throw AccessDeniedException("сложный заказ (сложность 4–5) назначает ресепшен");
     order.assignMaster(&master);
-    appendLog(actionLog, actor, "Заказ взят мастером",
-        std::format("{}: {}", orderLabel(order),
-            personName(master.getLastName(), master.getFirstName())));
+    appendLog(actionLog, actor, "Заказ взят мастером", std::format("{}: {}", orderLabel(order), personName(master.getLastName(), master.getFirstName())));
 }
 
 void Workshop::addService(int orderId, std::shared_ptr<Service> service) {
     Order& order = orders.findById(orderId);
-    checkOrderAccess(actor, order, { Role::Reception, Role::Admin },
-                     "услуги добавляет мастер своего заказа или ресепшен");
+    checkOrderAccess(actor, order, { Role::Reception, Role::Admin }, "услуги добавляет мастер своего заказа или ресепшен");
     requireEditable(order);
     const std::string name = service ? service->getName() : "";
     order.addService(std::move(service));
-    appendLog(actionLog, actor, "Услуга добавлена в заказ",
-        std::format("{}: {}", orderLabel(order), name));
+    appendLog(actionLog, actor, "Услуга добавлена в заказ", std::format("{}: {}", orderLabel(order), name));
 }
 
 void Workshop::removeService(int orderId, std::size_t serviceIndex) {
@@ -363,8 +339,7 @@ void Workshop::removeService(int orderId, std::size_t serviceIndex) {
     const std::string name = serviceIndex < order.getServices().size()
         ? order.getServices()[serviceIndex]->getName() : "";
     order.removeService(serviceIndex);
-    appendLog(actionLog, actor, "Услуга удалена из заказа",
-        std::format("{}: {}", orderLabel(order), name));
+    appendLog(actionLog, actor, "Услуга удалена из заказа", std::format("{}: {}", orderLabel(order), name));
 }
 
 void Workshop::addUsedPart(int orderId, int partId) {
@@ -374,9 +349,7 @@ void Workshop::addUsedPart(int orderId, int partId) {
     requireEditable(order);
     part.writeOff(1);
     order.addUsedPart(&part);
-    appendLog(actionLog, actor, "Деталь добавлена в заказ",
-        std::format("{}: {}, количество 1, остаток {}", orderLabel(order), part.getName(),
-            part.getQuantity()));
+    appendLog(actionLog, actor, "Деталь добавлена в заказ", std::format("{}: {}, количество 1, остаток {}", orderLabel(order), part.getName(),part.getQuantity()));
 }
 
 void Workshop::removeUsedPart(int orderId, int partId) {
@@ -386,9 +359,7 @@ void Workshop::removeUsedPart(int orderId, int partId) {
     requireEditable(order);
     order.removeUsedPart(&part);
     part.addStock(1);
-    appendLog(actionLog, actor, "Деталь убрана из заказа",
-        std::format("{}: {}, количество 1, остаток {}", orderLabel(order), part.getName(),
-            part.getQuantity()));
+    appendLog(actionLog, actor, "Деталь убрана из заказа", std::format("{}: {}, количество 1, остаток {}", orderLabel(order), part.getName(), part.getQuantity()));
 }
 
 bool Workshop::isStatusAllowed(Role who, OrderStatus current, OrderStatus next) {
@@ -458,8 +429,7 @@ void Workshop::addAccount(const std::string& login, const std::string& password,
         masterId = 0;
     }
     accounts.add(Account(accounts.nextId(), login, Account::hashPassword(login, password), role, masterId));
-    appendLog(actionLog, actor, "Учётная запись создана",
-        std::format("{}, роль: {}", login, roleToString(role)));
+    appendLog(actionLog, actor, "Учётная запись создана", std::format("{}, роль: {}", login, roleToString(role)));
 }
 
 void Workshop::removeAccount(int id) {

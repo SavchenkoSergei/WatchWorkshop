@@ -4,8 +4,7 @@
 
 #include "Exceptions.h"
 
-MechanicalRepairService::MechanicalRepairService(std::string name, double baseCost, int complexity,
-                                                 int disassemblyLevel)
+MechanicalRepairService::MechanicalRepairService(std::string name, double baseCost, int complexity, int disassemblyLevel)
     : Service(std::move(name), baseCost, complexity), disassemblyLevel(disassemblyLevel) {
     if (disassemblyLevel < 0 || disassemblyLevel > 3) throw InvalidInputException("disassemblyLevel");
 }

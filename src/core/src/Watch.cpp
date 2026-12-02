@@ -5,12 +5,9 @@
 #include "Client.h"
 #include "Workshop.h"
 
-Watch::Watch(int id, int clientId, std::string brand, std::string model, std::string serialNumber,
-    std::string mechanismType, std::string defectDescription)
-    : id(id), clientId(clientId), brand(std::move(brand)), model(std::move(model)),
-    serialNumber(std::move(serialNumber)), mechanismType(std::move(mechanismType)),
-    defectDescription(std::move(defectDescription)) {
-}
+Watch::Watch(int id, int clientId, std::string brand, std::string model, std::string serialNumber, std::string mechanismType, std::string defectDescription)
+    : id(id), clientId(clientId), brand(std::move(brand)), model(std::move(model)),serialNumber(std::move(serialNumber)),
+    mechanismType(std::move(mechanismType)),defectDescription(std::move(defectDescription)) {}
 
 const std::vector<std::string>& Watch::mechanismTypes() {
     static const std::vector<std::string> types = { "кварцевый", "механический", "хронограф" };

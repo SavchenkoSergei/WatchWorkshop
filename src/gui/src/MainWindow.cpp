@@ -66,7 +66,7 @@ namespace {
         }
     }
 
-}  // namespace
+}
 
 MainWindow::MainWindow(Workshop* workshop, Role role, int accountId, const QString& userName,
     int masterId, QWidget* parent)
@@ -353,8 +353,7 @@ void MainWindow::createMenus() {
     addAction(file.get(), "Открыть папку с данными", [this] { onSessionAction(2); }, Staff);
     addAction(file.get(), "Сменить пароль…", [this] { dialogController.onAccountAction(2); }, Staff);
     file->addSeparator();
-    addAction(file.get(), "Сменить тему (светлая / тёмная)", [this] { onSessionAction(1); }, Everyone,
-        QKeySequence("Ctrl+D"));
+    addAction(file.get(), "Сменить тему (светлая / тёмная)", [this] { onSessionAction(1); }, Everyone, QKeySequence("Ctrl+D"));
     addAction(file.get(), "Сменить пользователя", [this] { onSessionAction(0); }, Everyone, QKeySequence("Ctrl+L"));
     QAction* quit = file->addAction("Выход");
     quit->setShortcut(QKeySequence("Ctrl+Q"));

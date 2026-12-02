@@ -4,8 +4,7 @@
 
 #include "Exceptions.h"
 
-ChronographRepairService::ChronographRepairService(std::string name, double baseCost, int complexity,
-                                                   int complicationCount)
+ChronographRepairService::ChronographRepairService(std::string name, double baseCost, int complexity, int complicationCount)
     : Service(std::move(name), baseCost, complexity), complicationCount(complicationCount) {
     if (complicationCount < 0 || complicationCount > 10) throw InvalidInputException("complicationCount");
 }

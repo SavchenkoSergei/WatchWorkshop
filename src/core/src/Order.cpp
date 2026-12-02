@@ -11,8 +11,7 @@
 #include "Watch.h"
 #include "Workshop.h"
 
-Order::Order(int id, Client* client, Watch* watch, Master* master,
-    std::shared_ptr<Service> service, std::string acceptDate)
+Order::Order(int id, Client* client, Watch* watch, Master* master, std::shared_ptr<Service> service, std::string acceptDate)
     : id(id), client(client), watch(watch), master(master), acceptDate(std::move(acceptDate)) {
     addService(std::move(service));
 }
