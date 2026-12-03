@@ -33,7 +33,7 @@ OrderTableModel::OrderTableModel(OrderRepo& repo, QObject* parent)
 QBrush OrderTableModel::deadlineBrush(int left) {
     if (left < 0) return QBrush(QColor("#c0392b"));           // просрочен
     if (left <= 1) return QBrush(QColor("#d68910"));          // срок поджимает
-    return {};
+    return { QBrush(QColor("#ffffff")) };
 }
 
 QVariant OrderTableModel::displayText(const Order& o, int column, bool finished, int left) const {
