@@ -886,7 +886,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     prompt.setText("Сохранить изменения перед выходом?");
     prompt.setStandardButtons(QMessageBox::NoButton);
     QPushButton* saveButton = prompt.addButton("Сохранить", QMessageBox::AcceptRole);
-    QPushButton* discardButton = prompt.addButton("Не сохранять", QMessageBox::DestructiveRole);
+    const QPushButton* discardButton = prompt.addButton("Не сохранять", QMessageBox::DestructiveRole);
     QPushButton* cancelButton = prompt.addButton("Отмена", QMessageBox::RejectRole);
     prompt.setDefaultButton(saveButton);
     prompt.setEscapeButton(cancelButton);
@@ -896,7 +896,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         try {
             workshop->saveAll();
             event->accept();
-        } catch (const std::exception& error) {
+        } catch (const FileCorruptedException& error) {
             QMessageBox::critical(this, "Ошибка сохранения",
                 QString("Не удалось сохранить данные. Приложение останется открытым.\n\n%1")
                     .arg(QString::fromUtf8(error.what())));
@@ -910,7 +910,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         if (session.relogin) {
             try {
                 workshop->loadAll();
-            } catch (const std::exception& error) {
+            } catch (const FileCorruptedException& error) {
                 QMessageBox::critical(this, "Ошибка отмены изменений",
                     QString("Не удалось повторно загрузить сохранённые данные.\n\n%1")
                         .arg(QString::fromUtf8(error.what())));

@@ -379,8 +379,11 @@ Choices buildPartCategoryChoices(const PartRepo& parts, const Watch& watch) {
 
     names.sort(Qt::CaseInsensitive);
     Choices choices;
-    for (int index = 0; index < names.size(); ++index)
-        choices.push_back(Choice{ index, names[index], 0, "", "" });
+    int categoryId = 0;
+    for (const QString& name : names) {
+        choices.push_back(Choice{ categoryId, name, 0, "", "" });
+        ++categoryId;
+    }
     return choices;
 }
 

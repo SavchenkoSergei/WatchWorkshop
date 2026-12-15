@@ -72,6 +72,32 @@ namespace {
         int version = 1;
     };
 
+    struct OptionalServiceFields {
+        int standard = 0;
+        bool hasStandard = false;
+        bool hasLaborHours = false;
+    };
+
+    void readOptionalServiceFields(
+        std::istringstream& row, ServiceTemplate& item, OptionalServiceFields& fields) {
+        row >> std::ws;
+        if (row.eof()) return;
+
+        if (!(row >> fields.standard) || (fields.standard != 0 && fields.standard != 1))
+            throw FileCorruptedException("service catalog");
+        fields.hasStandard = true;
+
+        row >> std::ws;
+        if (row.eof()) return;
+
+        if (!(row >> item.estimatedLaborHours))
+            throw FileCorruptedException("service catalog");
+        fields.hasLaborHours = true;
+
+        row >> std::ws;
+        if (!row.eof()) throw FileCorruptedException("service catalog");
+    }
+
     bool validServiceTemplate(const ServiceTemplate& item) {
         if (item.name.empty() || item.name.size() > 80 || item.basePrice < 0 || !std::isfinite(item.basePrice) ||
             !std::isfinite(item.estimatedLaborHours) || item.estimatedLaborHours < 0.25 || item.estimatedLaborHours > 80.0)
@@ -116,35 +142,23 @@ namespace {
         ParsedServiceTemplate parsed;
         ServiceTemplate& item = parsed.item;
         int extra = 0;
-        int standard = 0;
         if (!(row >> std::quoted(item.name) >> std::quoted(item.mechanism) >> item.basePrice >> extra))
             throw FileCorruptedException("service catalog");
 
-        row >> std::ws;
-        bool hasStandard = false;
-        bool hasLaborHours = false;
-        if (!row.eof()) {
-            if (!(row >> standard) || (standard != 0 && standard != 1))
-                throw FileCorruptedException("service catalog");
-            hasStandard = true;
-            row >> std::ws;
-            if (!row.eof()) {
-                if (!(row >> item.estimatedLaborHours))
-                    throw FileCorruptedException("service catalog");
-                hasLaborHours = true;
-                row >> std::ws;
-                if (!row.eof()) throw FileCorruptedException("service catalog");
-            }
-        }
+        OptionalServiceFields optionalFields;
+        readOptionalServiceFields(row, item, optionalFields);
 
-        parsed.version = hasLaborHours ? 3 : (hasStandard ? 2 : 1);
+        parsed.version = 1;
+        if (optionalFields.hasStandard) parsed.version = 2;
+        if (optionalFields.hasLaborHours) parsed.version = 3;
         if (format.requiredVersion != 0 && parsed.version != format.requiredVersion)
             throw FileCorruptedException("service catalog");
 
-        if (!hasLaborHours) item.estimatedLaborHours = legacyLaborHours(item.mechanism, item.name);
+        if (!optionalFields.hasLaborHours)
+            item.estimatedLaborHours = legacyLaborHours(item.mechanism, item.name);
         if (extra < 0 || extra > 2) throw FileCorruptedException("service catalog");
         item.extra = static_cast<ServiceExtra>(extra);
-        item.standard = hasStandard && standard == 1;
+        item.standard = optionalFields.hasStandard && optionalFields.standard == 1;
         if (!validServiceTemplate(item)) throw FileCorruptedException("service catalog");
         return parsed;
     }

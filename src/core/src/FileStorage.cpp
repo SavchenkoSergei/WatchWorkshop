@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <array>
 #include <fstream>
+#include <optional>
 #include <iomanip>
 #include <utility>
 
@@ -11,6 +12,25 @@
 #include "ServiceCatalog.h"
 
 namespace fs = std::filesystem;
+
+namespace {
+    std::optional<fs::path> findBackupPath(const fs::path& currentPath) {
+        fs::path appendedBackup(currentPath);
+        appendedBackup += ".bak";
+        fs::path replacedExtensionBackup(currentPath);
+        replacedExtensionBackup.replace_extension(".bak");
+
+        const std::array<fs::path, 2> backups{ appendedBackup, replacedExtensionBackup };
+        for (const fs::path& backupPath : backups) {
+            std::error_code ec;
+            const bool exists = fs::exists(backupPath, ec);
+            if (ec)
+                throw FileCorruptedException(backupPath.string() + ": " + ec.message());
+            if (exists) return backupPath;
+        }
+        return std::nullopt;
+    }
+}
 
 FileStorage::FileStorage(std::string dataDir) : dataDir(std::move(dataDir)) {}
 
@@ -52,30 +72,18 @@ void FileStorage::restoreBackups() const {
 
     for (const std::string& file : files) {
         const fs::path currentPath(path(file));
-        fs::path appendedBackup(currentPath);
-        appendedBackup += ".bak";
-        fs::path replacedExtensionBackup(currentPath);
-        replacedExtensionBackup.replace_extension(".bak");
-
         ec.clear();
         if (fs::exists(currentPath, ec)) continue;
         if (ec) throw FileCorruptedException(currentPath.string() + ": " + ec.message());
 
-        const std::array<fs::path, 2> backups{ appendedBackup, replacedExtensionBackup };
-        for (const fs::path& backupPath : backups) {
-            ec.clear();
-            if (!fs::exists(backupPath, ec)) {
-                if (ec) throw FileCorruptedException(backupPath.string() + ": " + ec.message());
-                continue;
-            }
+        const std::optional<fs::path> backupPath = findBackupPath(currentPath);
+        if (!backupPath) continue;
 
-            ec.clear();
-            fs::copy_file(backupPath, currentPath, fs::copy_options::none, ec);
-            if (ec)
-                throw FileCorruptedException("не удалось восстановить " + file + " из " +
-                    backupPath.filename().string() + ": " + ec.message());
-            break;
-        }
+        ec.clear();
+        fs::copy_file(*backupPath, currentPath, fs::copy_options::none, ec);
+        if (ec)
+            throw FileCorruptedException("не удалось восстановить " + file + " из " +
+                backupPath->filename().string() + ": " + ec.message());
     }
 }
 
