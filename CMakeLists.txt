@@ -5,6 +5,25 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+set(WW_SOURCE_DATA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/data")
+set(WW_RUNTIME_DATA_DIR "${CMAKE_CURRENT_BINARY_DIR}/data")
+file(MAKE_DIRECTORY "${WW_RUNTIME_DATA_DIR}")
+foreach(data_file IN ITEMS parts.txt services.txt services_defaults.txt)
+
+    if(NOT EXISTS "${WW_RUNTIME_DATA_DIR}/${data_file}")
+        if(NOT EXISTS "${WW_SOURCE_DATA_DIR}/${data_file}")
+            message(FATAL_ERROR
+                "Initial data file is missing in both source and runtime locations: "
+                "${WW_SOURCE_DATA_DIR}/${data_file}")
+        endif()
+        configure_file(
+            "${WW_SOURCE_DATA_DIR}/${data_file}"
+            "${WW_RUNTIME_DATA_DIR}/${data_file}"
+            COPYONLY
+        )
+    endif()
+endforeach()
+
 if(MSVC)
     add_compile_options(/utf-8 /W4) 
      add_compile_options(/EHsc)

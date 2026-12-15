@@ -1,27 +1,44 @@
 #include "MainWindow.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <map>
+#include <vector>
 #include <functional>
 #include <memory>
 #include <string_view>
+#include <utility>
 
 #include <QAction>
 #include <QButtonGroup>
 #include <QCloseEvent>
+#include <QCalendarWidget>
+#include <QColor>
+#include <QFont>
+#include <QHash>
+#include <QDate>
 #include <QDir>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QLocale>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPalette>
 #include <QPushButton>
 #include <QSettings>
 #include <QStackedWidget>
+#include <QStringList>
 #include <QStatusBar>
 #include <QTableView>
+#include <QTableWidget>
+#include <QTableWidgetItem>
+#include <QTextCharFormat>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -37,16 +54,148 @@
 #include "WatchTableModel.h"
 #include "Workshop.h"
 
+class MonthOnlyCalendar final : public QCalendarWidget {
+public:
+    struct DayStyle {
+        QColor background;
+        QColor foreground;
+        QString tooltip;
+        bool emphasized = false;
+    };
+
+    explicit MonthOnlyCalendar(QWidget* parent = nullptr) : QCalendarWidget(parent) {}
+
+    void setDayStyles(QHash<QDate, DayStyle> styles, bool darkTheme) {
+        dayStyles_ = std::move(styles);
+        baseColor_ = darkTheme ? QColor("#262c36") : QColor("#ffffff");
+        textColor_ = darkTheme ? QColor("#e3e8ee") : QColor("#2c3e50");
+        gridColor_ = darkTheme ? QColor("#3a4452") : QColor("#cfd6de");
+        selectionColor_ = darkTheme ? QColor("#78a9e8") : QColor("#287fca");
+        update();
+    }
+
+protected:
+    void paintCell(QPainter* painter, const QRect& rect, QDate date) const override {
+        painter->save();
+        painter->fillRect(rect, baseColor_);
+
+        if (date.year() != yearShown() || date.month() != monthShown()) {
+            if (isGridVisible()) {
+                painter->setPen(gridColor_);
+                painter->drawRect(rect.adjusted(0, 0, -1, -1));
+            }
+            painter->restore();
+            return;
+        }
+
+        const auto styleIt = dayStyles_.constFind(date);
+        const DayStyle style = styleIt == dayStyles_.cend() ? DayStyle{} : styleIt.value();
+        const QColor cellBackground = style.background.isValid() ? style.background : baseColor_;
+        const QColor cellForeground = style.foreground.isValid() ? style.foreground : textColor_;
+        painter->fillRect(rect.adjusted(1, 1, -1, -1), cellBackground);
+
+        if (isGridVisible()) {
+            painter->setPen(palette().color(QPalette::Mid));
+            painter->drawRect(rect.adjusted(0, 0, -1, -1));
+        }
+
+        if (date == selectedDate()) {
+            QPen selectionPen(selectionColor_);
+            selectionPen.setWidth(2);
+            painter->setPen(selectionPen);
+            painter->drawRect(rect.adjusted(2, 2, -3, -3));
+        }
+
+        QFont cellFont = font();
+        cellFont.setBold(style.emphasized || date == QDate::currentDate());
+        painter->setFont(cellFont);
+        painter->setPen(cellForeground);
+        painter->drawText(rect.adjusted(2, 1, -2, -1), Qt::AlignCenter, QString::number(date.day()));
+        painter->restore();
+    }
+
+private:
+    QHash<QDate, DayStyle> dayStyles_;
+    QColor baseColor_ = QColor("#ffffff");
+    QColor textColor_ = QColor("#2c3e50");
+    QColor gridColor_ = QColor("#cfd6de");
+    QColor selectionColor_ = QColor("#287fca");
+};
+
 namespace {
 
-    constexpr std::array<int, 6> kNavOrder{ 3, 0, 1, 2, 4, 5 };
-    constexpr std::array<std::string_view, 6> kPageTitles{
-        "Клиенты", "Часы", "Мастера", "Заказы", "Детали на складе", "Журнал действий" };
-    constexpr std::array<std::string_view, 6> kNavTitles{
-        "Клиенты", "Часы", "Мастера", "Заказы", "Детали", "Журнал" };
-    constexpr std::array<std::string_view, 6> kAddTitles{
-        "+ Клиент", "+ Часы", "+ Мастер", "+ Заказ", "+ Деталь", "" };
+    constexpr std::array<int, 7> kNavOrder{ 3, 0, 1, 2, 4, 6, 5 };
+    constexpr std::array<std::string_view, 7> kPageTitles{
+        "Клиенты", "Часы", "Мастера", "Заказы", "Детали на складе", "Журнал действий",
+        "Календарь загрузки" };
+    constexpr std::array<std::string_view, 7> kNavTitles{
+        "Клиенты", "Часы", "Мастера", "Заказы", "Детали", "Журнал", "Календарь загрузки" };
+    constexpr std::array<std::string_view, 7> kAddTitles{
+        "+ Клиент", "+ Часы", "+ Мастер", "+ Заказ", "+ Деталь", "", "" };
     constexpr int kMaxColumnWidth = 340;
+    constexpr double kMasterDailyCapacityHours = 8.0;
+
+    struct CalendarTask {
+        const Order* order = nullptr;
+        int masterId = 0;
+        QDate dueDate;
+        QDate startDate;
+        double remainingHours = 0.0;
+        int progressPriority = 0;
+    };
+
+    struct CalendarOrderSegment {
+        const Order* order = nullptr;
+        double hours = 0.0;
+    };
+
+    struct MasterDayLoad {
+        double hours = 0.0;
+        std::vector<CalendarOrderSegment> segments;
+    };
+
+    struct CalendarSchedule {
+        std::map<int, std::map<QDate, MasterDayLoad>> byMaster;
+        std::map<int, QDate> projectedCompletion;
+    };
+
+    QDate nextWorkingDate(QDate date) {
+        while (date.isValid() && !dates::isWorkingDay(date.toString(Qt::ISODate).toStdString()))
+            date = date.addDays(1);
+        return date;
+    }
+
+    CalendarSchedule makeCalendarSchedule(std::vector<CalendarTask> tasks, const QDate& today) {
+        std::ranges::sort(tasks, [](const CalendarTask& left, const CalendarTask& right) {
+            if (left.masterId != right.masterId) return left.masterId < right.masterId;
+            if (left.dueDate != right.dueDate) return left.dueDate < right.dueDate;
+            if (left.progressPriority != right.progressPriority)
+                return left.progressPriority > right.progressPriority;
+            return left.order->getId() < right.order->getId();
+        });
+
+        CalendarSchedule schedule;
+        for (const CalendarTask& task : tasks) {
+            QDate day = task.startDate.isValid() && task.startDate > today ? task.startDate : today;
+            day = nextWorkingDate(day);
+            double remaining = task.remainingHours;
+            while (remaining > 0.001 && day.isValid()) {
+                MasterDayLoad& dailyLoad = schedule.byMaster[task.masterId][day];
+                const double available = kMasterDailyCapacityHours - dailyLoad.hours;
+                if (available <= 0.001) {
+                    day = nextWorkingDate(day.addDays(1));
+                    continue;
+                }
+                const double allocated = std::min(remaining, available);
+                dailyLoad.hours += allocated;
+                dailyLoad.segments.push_back({ task.order, allocated });
+                remaining -= allocated;
+                schedule.projectedCompletion[task.order->getId()] = day;
+                if (remaining > 0.001) day = nextWorkingDate(day.addDays(1));
+            }
+        }
+        return schedule;
+    }
 
     QString toQString(std::string_view sv) {
         return QString::fromUtf8(sv.data(), static_cast<qsizetype>(sv.size()));
@@ -81,7 +230,7 @@ MainWindow::MainWindow(Workshop* workshop, Role role, int accountId, const QStri
     models.watch = new WatchTableModel(workshop->watches, this);
     models.master = new MasterTableModel(workshop->masters, this);
     models.order = new OrderTableModel(workshop->orders, this);
-    models.part = new PartTableModel(workshop->parts, this);
+    models.part = new PartTableModel(workshop->parts, *workshop, this);
     models.log = new LogTableModel(workshop->actionLog, this);
 
     buildUi();
@@ -101,9 +250,20 @@ MainWindow::MainWindow(Workshop* workshop, Role role, int accountId, const QStri
         if (today != session.lastDate) {
             session.lastDate = today;
             refreshTab(OrdersTab);
+            refreshMasterCalendar();
         }
         });
     ui.timer->start(60 * 1000);
+
+    if (session.role == Role::Master && session.masterId != 0) {
+        const auto notifications = workshop->takeNotifications(session.masterId);
+        if (!notifications.empty()) {
+            QString message;
+            for (const std::string& notification : notifications)
+                message += QString::fromStdString(notification) + "\n\n";
+            QMessageBox::information(this, "Уведомления по деталям", message.trimmed());
+        }
+    }
 }
 
 void MainWindow::buildUi() {
@@ -125,12 +285,14 @@ void MainWindow::buildUi() {
 
     auto group = std::make_unique<QButtonGroup>(this);
     group->setExclusive(true);
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 7; ++i) {
         const auto tab = static_cast<Tab>(kNavOrder[i]);
-        const bool visible = (tab == LogTab)
-            ? (session.role == Admin)
-            : (session.role == Reception || session.role == Admin ||
-                tab == OrdersTab || tab == WatchesTab || tab == PartsTab);
+        const bool visible = tab == LogTab
+            ? session.role == Admin
+            : tab == CalendarTab
+                ? session.role != Guest
+                : (session.role == Reception || session.role == Admin ||
+                    tab == OrdersTab || tab == WatchesTab || tab == PartsTab);
         auto* button = new QPushButton(toQString(kNavTitles[tab]), sidebar.get());
         button->setObjectName("nav");
         button->setCheckable(true);
@@ -193,7 +355,7 @@ void MainWindow::buildUi() {
     ui.tables[OrdersTab] = addTable(models.order, OrdersTab);
     ui.tables[PartsTab] = addTable(models.part, PartsTab);
     ui.tables[LogTab] = addTable(models.log, LogTab);
-    ui.proxies[LogTab]->toggleColumn(0);
+    ui.pages->addWidget(buildMasterCalendar(ui.pages));
     content->setLayout(contentLayout.release());
 
     root->addWidget(sidebar.release());
@@ -202,7 +364,9 @@ void MainWindow::buildUi() {
     setCentralWidget(central.release());
 
     connect(ui.searchEdit, &QLineEdit::textChanged, this,
-        [this](const QString& text) { ui.proxies[currentTab()]->setFilterFixedString(text); });
+        [this](const QString& text) {
+            if (currentTab() < CalendarTab) ui.proxies[currentTab()]->setFilterFixedString(text);
+        });
     connect(ui.addButton, &QPushButton::clicked, this, &MainWindow::onAddCurrent);
     connect(ui.takeButton, &QPushButton::clicked, this, &MainWindow::onTakeOrder);
 
@@ -250,7 +414,14 @@ QTableView* MainWindow::addTable(QAbstractItemModel* model, Tab tab) {
     header->setStretchLastSection(true);
     header->setSectionsClickable(true);
     connect(header, &QHeaderView::sectionClicked, this,
-        [this, tab](int column) { ui.proxies[tab]->toggleColumn(column); });
+        [this, tab](int column) {
+            if (tab == LogTab) {
+                models.log->toggleSort(column);
+                dialogController.updateLogPagination();
+            } else {
+                ui.proxies[tab]->toggleColumn(column);
+            }
+        });
     connect(header, &QHeaderView::sectionResized, this, [this, tab] {
         if (!session.autoResizing) session.userSized[tab] = true;
         });
@@ -265,12 +436,44 @@ QTableView* MainWindow::addTable(QAbstractItemModel* model, Tab tab) {
         auto delegate = std::make_unique<StatusDelegate>(view.get());
         view->setItemDelegateForColumn(5, delegate.release());
     }
-    ui.pages->addWidget(view.get());
+    if (tab == LogTab) {
+        auto page = std::make_unique<QWidget>(ui.pages);
+        auto pageLayout = std::make_unique<QVBoxLayout>();
+        pageLayout->setContentsMargins(0, 0, 0, 0);
+        pageLayout->addWidget(view.get(), 1);
+
+        auto pagination = std::make_unique<QHBoxLayout>();
+        ui.logPreviousButton = new QPushButton("‹ Назад", page.get());
+        ui.logPageLabel = new QLabel(page.get());
+        ui.logPageLabel->setAlignment(Qt::AlignCenter);
+        ui.logNextButton = new QPushButton("Вперёд ›", page.get());
+        pagination->addStretch();
+        pagination->addWidget(ui.logPreviousButton);
+        pagination->addWidget(ui.logPageLabel);
+        pagination->addWidget(ui.logNextButton);
+        pagination->addStretch();
+        pageLayout->addLayout(pagination.release());
+        page->setLayout(pageLayout.release());
+        ui.pages->addWidget(page.release());
+
+        connect(ui.logPreviousButton, &QPushButton::clicked, this, [this] {
+            models.log->setPage(models.log->page() - 1);
+            dialogController.updateLogPagination();
+        });
+        connect(ui.logNextButton, &QPushButton::clicked, this, [this] {
+            models.log->setPage(models.log->page() + 1);
+            dialogController.updateLogPagination();
+        });
+        dialogController.updateLogPagination();
+    }
+    else {
+        ui.pages->addWidget(view.get());
+    }
     return view.release();
 }
 
 void MainWindow::fitColumns(Tab tab) {
-    if (session.userSized[tab]) return;
+    if (tab >= CalendarTab || session.userSized[tab]) return;
     session.autoResizing = true;
     QTableView* view = ui.tables[tab];
     view->resizeColumnsToContents();
@@ -283,14 +486,21 @@ void MainWindow::setPage(Tab tab) {
     ui.pages->setCurrentIndex(tab);
     for (SortProxy* proxy : ui.proxies) proxy->setFilterFixedString("");
     ui.searchEdit->clear();
+    ui.searchEdit->setVisible(tab != CalendarTab);
     ui.titleLabel->setText(toQString(kPageTitles[tab]));
     ui.cardsBar->setVisible(tab == OrdersTab);
+
     int perm = FrontDesk;
-    if (tab == LogTab) perm = 0;
+    if (tab == LogTab || tab == CalendarTab) perm = 0;
     else if (tab == MastersTab) perm = AdminOnly;
     ui.addButton->setText(toQString(kAddTitles[tab]));
-    ui.addButton->setVisible(allowed(perm));
+    ui.addButton->setVisible(tab < CalendarTab && allowed(perm));
     ui.takeButton->setVisible(tab == OrdersTab && session.role == Role::Master);
+    if (tab == CalendarTab) refreshMasterCalendar();
+    if (tab == LogTab) {
+        models.log->refresh();
+        dialogController.updateLogPagination();
+    }
 }
 
 void MainWindow::updateSummary() {
@@ -324,11 +534,7 @@ bool MainWindow::allowed(int who) const {
     return (who & bit) != 0;
 }
 
-bool MainWindow::ownsOrder(int orderId) const {
-    if (session.role != Role::Master) return false;
-    const Master* m = workshop->orders.findById(orderId).getMaster();
-    return m && m->getId() == session.masterId;
-}
+
 
 void MainWindow::createMenus() {
     auto addAction = [this](QMenu* menu, const QString& title, const std::function<void()>& slot,
@@ -364,6 +570,10 @@ void MainWindow::createMenus() {
     addAction(staff.get(), "Создать учётную запись…", [this] { dialogController.onAccountAction(0); }, AdminOnly);
     addAction(staff.get(), "Удалить учётную запись…", [this] { dialogController.onAccountAction(1); }, AdminOnly);
     if (!staff->isEmpty()) menuBar()->addMenu(staff.release());
+
+    auto dictionaries = std::make_unique<QMenu>("Справочники", this);
+    addAction(dictionaries.get(), "Каталог услуг…", [this] { dialogController.manageServiceCatalog(); }, AdminOnly);
+    if (!dictionaries->isEmpty()) menuBar()->addMenu(dictionaries.release());
 }
 
 void MainWindow::createShortcuts() {
@@ -382,7 +592,7 @@ void MainWindow::createShortcuts() {
         ui.searchEdit->selectAll();
         });
     bind(QKeySequence(Qt::Key_F5), [this] { refreshAll(); });
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 7; ++i) {
         const auto tab = static_cast<Tab>(kNavOrder[i]);
         bind(QKeySequence(QString("Ctrl+%1").arg(i + 1)), [this, tab] {
             if (!ui.navButtons[tab]->isVisible()) return;
@@ -392,6 +602,242 @@ void MainWindow::createShortcuts() {
     }
 }
 
+
+
+QWidget* MainWindow::buildMasterCalendar(QWidget* parent) {
+    auto page = std::make_unique<QWidget>(parent);
+    auto root = std::make_unique<QHBoxLayout>();
+
+    ui.masterCalendar = new MonthOnlyCalendar(page.get());
+    ui.masterCalendar->setGridVisible(true);
+    ui.masterCalendar->setFirstDayOfWeek(Qt::Monday);
+    ui.masterCalendar->setVerticalHeaderFormat(QCalendarWidget::NoVerticalHeader);
+    ui.masterCalendar->setNavigationBarVisible(true);
+    ui.masterCalendar->setMinimumWidth(360);
+    ui.masterCalendar->setLocale(QLocale(QLocale::Russian));
+    root->addWidget(ui.masterCalendar, 1);
+
+    auto* rightPanel = new QWidget(page.get());
+    auto rightLayout = std::make_unique<QVBoxLayout>();
+    ui.masterCalendarCaption = new QLabel(rightPanel);
+    ui.masterCalendarCaption->setObjectName("pageTitle");
+    ui.masterCalendarCaption->setWordWrap(true);
+    rightLayout->addWidget(ui.masterCalendarCaption);
+
+    ui.masterWorkloadTable = new QTableWidget(rightPanel);
+    ui.masterWorkloadTable->setColumnCount(4);
+    ui.masterWorkloadTable->setHorizontalHeaderLabels({ "Мастер", "Часы", "Заказов", "План на день" });
+    ui.masterWorkloadTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    ui.masterWorkloadTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    ui.masterWorkloadTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    ui.masterWorkloadTable->setAlternatingRowColors(true);
+    ui.masterWorkloadTable->setWordWrap(true);
+    ui.masterWorkloadTable->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    ui.masterWorkloadTable->verticalHeader()->hide();
+    ui.masterWorkloadTable->verticalHeader()->setMinimumSectionSize(40);
+    ui.masterWorkloadTable->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    ui.masterWorkloadTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    ui.masterWorkloadTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    ui.masterWorkloadTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    ui.masterWorkloadTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
+    rightLayout->addWidget(ui.masterWorkloadTable, 1);
+
+    auto* legend = new QLabel(
+        "Голубой — запланирована работа; красный — государственный праздник; серый — выходной или перенос; "
+        "зелёный — рабочая суббота по переносу. "
+        "Норма одного мастера — 8 часов в рабочий день. Заказы распределяются по ближайшему дедлайну, "
+        "а при равном сроке выше ставятся уже начатые ремонты. Оценка остатка ориентировочная: "
+        "«Принят» — 100%, «На диагностике» — 70%, «В работе» — 35% от расчётной длительности услуг; "
+        "один расчётный рабочий день услуги принят за 8 часов. Праздники отмечены по календарю Беларуси.", rightPanel);
+    legend->setWordWrap(true);
+    rightLayout->addWidget(legend);
+    rightPanel->setLayout(rightLayout.release());
+    root->addWidget(rightPanel, 2);
+    page->setLayout(root.release());
+
+    connect(ui.masterCalendar, &QCalendarWidget::selectionChanged,
+        this, &MainWindow::refreshMasterCalendar);
+    connect(ui.masterCalendar, &QCalendarWidget::currentPageChanged,
+        this, [this](int year, int month) {
+            const QDate selected = ui.masterCalendar->selectedDate();
+            if (selected.year() != year || selected.month() != month)
+                ui.masterCalendar->setSelectedDate(QDate(year, month, 1));
+            else
+                refreshMasterCalendar();
+        });
+    return page.release();
+}
+
+void MainWindow::refreshMasterCalendar() {
+    if (!ui.masterCalendar || !ui.masterWorkloadTable) return;
+
+    const QDate today = QDate::fromString(QString::fromStdString(dates::today()), Qt::ISODate);
+    const QDate selectedDate = ui.masterCalendar->selectedDate();
+    const std::string selectedIso = selectedDate.toString(Qt::ISODate).toStdString();
+    const QString holiday = QString::fromStdString(dates::nonWorkingDayName(selectedIso));
+    ui.masterCalendarCaption->setText(
+        "Календарь загрузки · " + QLocale(QLocale::Russian).toString(selectedDate, "d MMMM yyyy") +
+        " · " + QString::number(kMasterDailyCapacityHours, 'f', 0) + " ч/день" +
+        (holiday.isEmpty() ? QString{} : " · " + holiday));
+
+    std::vector<CalendarTask> tasks;
+    tasks.reserve(static_cast<std::size_t>(workshop->orders.size()));
+    for (const Order& order : workshop->orders) {
+        if (!order.getMaster() || order.getStatus() >= OrderStatus::Ready) continue;
+        const int durationDays = std::max(1, order.deadlineDays());
+        double remainingShare = 1.0;
+        switch (order.getStatus()) {
+        case OrderStatus::Accepted:    remainingShare = 1.0; break;
+        case OrderStatus::Diagnostics: remainingShare = 0.70; break;
+        case OrderStatus::InProgress:  remainingShare = 0.35; break;
+        case OrderStatus::Ready:
+        case OrderStatus::Issued:      continue;
+        }
+        const double estimatedHours = std::max(1.0,
+            std::ceil(static_cast<double>(durationDays) * kMasterDailyCapacityHours * remainingShare));
+        QDate accepted = QDate::fromString(QString::fromStdString(order.getAcceptDate()), Qt::ISODate);
+        QDate due = QDate::fromString(QString::fromStdString(order.plannedDate()), Qt::ISODate);
+        if (!accepted.isValid()) accepted = today;
+        if (!due.isValid()) due = QDate(9999, 12, 31);
+        tasks.push_back({ &order, order.getMaster()->getId(), due, accepted, estimatedHours,
+            static_cast<int>(order.getStatus()) });
+    }
+    const CalendarSchedule schedule = makeCalendarSchedule(std::move(tasks), today);
+
+    const int year = ui.masterCalendar->yearShown();
+    const int month = ui.masterCalendar->monthShown();
+    const QDate firstDay(year, month, 1);
+    const QDate lastDay = firstDay.addMonths(1).addDays(-1);
+
+    const QColor weekendBackground = session.darkTheme ? QColor("#292f39") : QColor("#e9edf2");
+    const QColor weekendText = session.darkTheme ? QColor("#aab2bd") : QColor("#687384");
+    const QColor holidayBackground = session.darkTheme ? QColor("#55343d") : QColor("#ffe5e8");
+    const QColor holidayText = session.darkTheme ? QColor("#ffabb5") : QColor("#a3293a");
+    const QColor transferBackground = session.darkTheme ? QColor("#244d38") : QColor("#e0f2e6");
+    const QColor transferText = session.darkTheme ? QColor("#9bd5ad") : QColor("#287744");
+    const QColor busyBackground = session.darkTheme ? QColor("#176b9b") : QColor("#1686c4");
+    const QColor lateBackground = session.darkTheme ? QColor("#843d38") : QColor("#c94d43");
+    const QColor busyForeground("#ffffff");
+    QHash<QDate, MonthOnlyCalendar::DayStyle> dayStyles;
+
+    for (QDate date = firstDay; date <= lastDay; date = date.addDays(1)) {
+        const std::string isoDate = date.toString(Qt::ISODate).toStdString();
+        int orderCount = 0;
+        int masterCount = 0;
+        double totalHours = 0.0;
+        bool lateProjection = false;
+        for (const auto& masterPlan : schedule.byMaster) {
+            const auto dayIt = masterPlan.second.find(date);
+            if (dayIt == masterPlan.second.end()) continue;
+            ++masterCount;
+            totalHours += dayIt->second.hours;
+            orderCount += static_cast<int>(dayIt->second.segments.size());
+            for (const CalendarOrderSegment& segment : dayIt->second.segments) {
+                const auto completion = schedule.projectedCompletion.find(segment.order->getId());
+                const QDate due = QDate::fromString(QString::fromStdString(segment.order->plannedDate()), Qt::ISODate);
+                if (completion != schedule.projectedCompletion.end() && due.isValid() && completion->second > due)
+                    lateProjection = true;
+            }
+        }
+
+        const QString holidayName = QString::fromStdString(dates::holidayName(isoDate));
+        const QString nonWorkingName = QString::fromStdString(dates::nonWorkingDayName(isoDate));
+        const QString transferName = QString::fromStdString(dates::workingDayTransferName(isoDate));
+        const bool nonWorkingDay = !dates::isWorkingDay(isoDate);
+
+        MonthOnlyCalendar::DayStyle style;
+        if (!holidayName.isEmpty()) {
+            style.background = holidayBackground;
+            style.foreground = holidayText;
+            style.emphasized = true;
+            style.tooltip = holidayName;
+        } else if (nonWorkingDay) {
+            style.background = weekendBackground;
+            style.foreground = weekendText;
+            style.tooltip = nonWorkingName.isEmpty() ? QStringLiteral("Выходной день") : nonWorkingName;
+        } else if (!transferName.isEmpty()) {
+            style.background = transferBackground;
+            style.foreground = transferText;
+            style.emphasized = true;
+            style.tooltip = transferName;
+        }
+        if (orderCount > 0) {
+            style.background = lateProjection ? lateBackground : busyBackground;
+            style.foreground = busyForeground;
+            style.emphasized = true;
+            style.tooltip = QString("Запланировано: %1 ч суммарно · занято мастеров: %2 · заказов: %3%4")
+                .arg(totalHours, 0, 'f', 1).arg(masterCount).arg(orderCount)
+                .arg(lateProjection ? QStringLiteral(" · есть перенос за плановый дедлайн") : QString{});
+        }
+        dayStyles.insert(date, style);
+        QTextCharFormat tooltipFormat;
+        if (!style.tooltip.isEmpty()) tooltipFormat.setToolTip(style.tooltip);
+        ui.masterCalendar->setDateTextFormat(date, tooltipFormat);
+    }
+    ui.masterCalendar->setDayStyles(std::move(dayStyles), session.darkTheme);
+
+    ui.masterWorkloadTable->setRowCount(static_cast<int>(workshop->masters.size()));
+    int row = 0;
+    for (const Master& master : workshop->masters) {
+        const auto masterIt = schedule.byMaster.find(master.getId());
+        const MasterDayLoad* dayLoad = nullptr;
+        if (masterIt != schedule.byMaster.end()) {
+            const auto dayIt = masterIt->second.find(selectedDate);
+            if (dayIt != masterIt->second.end()) dayLoad = &dayIt->second;
+        }
+
+        const QString name = QString::fromStdString(master.getLastName() + " " + master.getFirstName());
+        auto* nameItem = new QTableWidgetItem(name);
+        const int count = dayLoad ? static_cast<int>(dayLoad->segments.size()) : 0;
+        auto* hoursItem = new QTableWidgetItem(dayLoad
+            ? QString("%1 / %2 ч").arg(dayLoad->hours, 0, 'f', 1).arg(kMasterDailyCapacityHours, 0, 'f', 0)
+            : QString("0 / %1 ч").arg(kMasterDailyCapacityHours, 0, 'f', 0));
+        hoursItem->setTextAlignment(Qt::AlignCenter);
+        auto* countItem = new QTableWidgetItem(QString::number(count));
+        countItem->setTextAlignment(Qt::AlignCenter);
+
+        QStringList orderLines;
+        if (dayLoad) {
+            for (const CalendarOrderSegment& segment : dayLoad->segments) {
+                const Order* order = segment.order;
+                const QString watch = order->getWatch()
+                    ? QString::fromStdString(order->getWatch()->getBrand() + " " + order->getWatch()->getModel())
+                    : QString("часы не указаны");
+                const QDate due = QDate::fromString(QString::fromStdString(order->plannedDate()), Qt::ISODate);
+                const auto projected = schedule.projectedCompletion.find(order->getId());
+                const bool late = projected != schedule.projectedCompletion.end() && due.isValid() && projected->second > due;
+                const qint64 delayDays = late ? due.daysTo(projected->second) : 0;
+                const QString finishNote = late
+                    ? QStringLiteral(" · прогноз: ") +
+                        QLocale(QLocale::Russian).toString(projected->second, "d MMMM") +
+                        QStringLiteral(" (+%1 дн. к сроку)").arg(delayDays)
+                    : QString{};
+                orderLines << QString("№%1 · %2 · %3 ч · срок: %4 · статус: %5%6")
+                    .arg(order->getId()).arg(watch).arg(segment.hours, 0, 'f', 1)
+                    .arg(QLocale(QLocale::Russian).toString(due, "d MMMM"))
+                    .arg(QString::fromStdString(statusToString(order->getStatus())))
+                    .arg(finishNote);
+            }
+        }
+        QString orderDetails;
+        if (!orderLines.isEmpty()) orderDetails = orderLines.join("\n");
+        else if (!holiday.isEmpty()) orderDetails = QStringLiteral("Нерабочий день: ") + holiday;
+        else if (!dates::isWorkingDay(selectedIso))
+            orderDetails = "Выходной день";
+        else if (!dates::workingDayTransferName(selectedIso).empty())
+            orderDetails = QString::fromStdString(dates::workingDayTransferName(selectedIso));
+        else orderDetails = "Свободен";
+
+        auto* ordersItem = new QTableWidgetItem(orderDetails);
+        ordersItem->setToolTip(orderDetails);
+        ordersItem->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        ui.masterWorkloadTable->setItem(row, 0, nameItem);
+        ui.masterWorkloadTable->setItem(row, 1, hoursItem);
+        ui.masterWorkloadTable->setItem(row, 2, countItem);
+        ui.masterWorkloadTable->setItem(row, 3, ordersItem);
+        ++row;
+    }
+}
 void MainWindow::closeEvent(QCloseEvent* event) {
     if (session.role != Role::Guest)
         runGuarded(this, [this] { workshop->saveAll(); });
@@ -399,19 +845,30 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 }
 
 void MainWindow::refreshTab(Tab tab) {
+    if (tab == CalendarTab) {
+        refreshMasterCalendar();
+        return;
+    }
     switch (tab) {
     case ClientsTab: models.client->refresh(); break;
     case WatchesTab: models.watch->refresh(); break;
-    case MastersTab: models.master->refresh(); break;
-    case OrdersTab:  models.order->refresh(); updateSummary(); break;
+    case MastersTab: models.master->refresh(); models.part->refresh(); break;
+    case OrdersTab:  models.order->refresh(); models.part->refresh(); updateSummary(); break;
     case PartsTab:   models.part->refresh(); break;
-    case LogTab:     models.log->refresh(); break;
+    case LogTab:     models.log->refresh(); dialogController.updateLogPagination(); break;
+    case CalendarTab: break;
     }
     fitColumns(tab);
+    if (tab != LogTab) {
+        models.log->refresh();
+        dialogController.updateLogPagination();
+    }
+    if (tab == OrdersTab || tab == MastersTab) refreshMasterCalendar();
 }
 
 void MainWindow::refreshAll() {
     for (int i = 0; i < 6; ++i) refreshTab(static_cast<Tab>(i));
+    refreshMasterCalendar();
 }
 
 void MainWindow::showContextMenu(Tab tab, const QPoint& pos) {

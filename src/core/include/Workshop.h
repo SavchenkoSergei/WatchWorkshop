@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "Account.h"
+#include "AccountManager.h"
+#include "PartReservationManager.h"
 #include "Client.h"
 #include "FileStorage.h"
 #include "LogEntry.h"
@@ -23,6 +25,30 @@ using PartRepo = Repository<Part, std::list<Part>>;
 using OrderRepo = Repository<Order, std::vector<Order>>;
 using AccountRepo = Repository<Account, std::list<Account>>;
 using LogRepo = Repository<LogEntry, std::vector<LogEntry>>;
+
+struct PartRequest {
+    int orderId = 0;
+    int partId = 0;
+};
+
+struct MasterNotification {
+    int masterId = 0;
+    std::string message;
+};
+
+struct PartRequestResult {
+    bool allocatedToCurrentOrder = false;
+    int allocatedOrderId = 0;
+    int waitingRequests = 0;
+};
+
+struct PartQueueEntry {
+    int orderId = 0;
+    std::string masterName;
+    std::string plannedDate;
+    std::string status;
+    bool allocated = false;
+};
 
 class Workshop {
 public:
@@ -61,16 +87,15 @@ public:
     void addService(int orderId, std::shared_ptr<Service> service);
     void removeService(int orderId, std::size_t serviceIndex);
     void addUsedPart(int orderId, int partId);
+    PartRequestResult requestPartForOrder(int orderId, int partId);
+    std::vector<PartQueueEntry> getPartQueue(int partId) const;
+    std::vector<std::string> takeNotifications(int masterId);
     void removeUsedPart(int orderId, int partId);
 
     void changeStatus(int orderId, OrderStatus newStatus);
     static bool isStatusAllowed(Role actor, OrderStatus current, OrderStatus next);
 
-    Account login(const std::string& login, const std::string& password) const;
-    void addAccount(const std::string& login, const std::string& password, Role role, int masterId);
-    void removeAccount(int id);
-    void changePassword(int accountId, const std::string& newPassword);
-    void ensureDefaultAccount();
+    AccountManager& accountManager() { return accountManager_; }
 
     const std::string& getDataDir() const { return storage.getDataDir(); }
     void saveAll() const { storage.saveAll(*this); }
@@ -84,8 +109,13 @@ private:
     PartRepo parts;
     AccountRepo accounts;
     LogRepo actionLog;
+    std::vector<PartRequest> partRequests;
+    std::vector<MasterNotification> notifications;
+
     FileStorage storage;
     Actor actor;
+    PartReservationManager partReservationManager;
+    AccountManager accountManager_;
 
     friend class FileStorage;
     friend class Order;
@@ -94,4 +124,6 @@ private:
     friend class WorkshopTests;
     friend class DialogController;
     friend class MainWindowDialogs;
+    friend class PartReservationManager;
+    friend class AccountManager;
 };

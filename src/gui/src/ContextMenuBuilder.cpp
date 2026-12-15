@@ -47,7 +47,9 @@ void ContextMenuBuilder::buildForTab(MainWindow::Tab tab, bool hasRow, int id, i
     case MastersTab: buildMastersMenu(hasRow, id); break;
     case PartsTab:   buildPartsMenu(hasRow, id); break;
     case OrdersTab:  buildOrdersMenu(hasRow, id, column); break;
-    case LogTab:     break;
+    case LogTab:
+    case CalendarTab:
+        break;
     }
 }
 
@@ -95,7 +97,7 @@ void ContextMenuBuilder::buildPartsMenu(bool hasRow, int id) const {
     if (win->allowed(MainWindow::WorkshopStaff)) {
         addChoiceSubmenu("Добавить в заказ", "Свободных заказов нет",
             win->choicesFor(MainWindow::OrdersTab, win->session.role == Role::Master),
-            [this, id](int orderId) { win->applyOrderAction(2, orderId, id); });
+            [this](int orderId) { win->dialogController.addPartToOrder(orderId); });
     }
     separator();
     add("Редактировать", MainWindow::AdminOnly, [this] { win->onEdit(); });
@@ -108,7 +110,7 @@ void ContextMenuBuilder::buildOrdersMenu(bool hasRow, int id, int column) {
     const bool finished = order && order->getStatus() >= Ready;
     const bool issued = order && order->getStatus() == Issued;
 
-    OrderMenuContext ctx{ order, id, hasRow, hasRow && win->ownsOrder(id) };
+    OrderMenuContext ctx{ order, id, hasRow, hasRow && win->dialogController.ownsOrder(id) };
 
     if (hasRow) {
         add("Подробнее (неисправность, услуги)", MainWindow::Staff, [this] { win->dialogController.showDetails(static_cast<int>(MainWindow::OrdersTab)); });
@@ -216,7 +218,7 @@ void ContextMenuBuilder::addOrderPartMenu(OrderMenuContext& ctx) const {
 
     ctx.partDone = true;
     const int id = ctx.id;
-    addChoiceSubmenu("Добавить деталь в заказ", "Деталей нет", win->choicesFor(MainWindow::PartsTab),
-        [this, id](int partId) { win->applyOrderAction(2, id, partId); });
+    add("Запросить деталь…", MainWindow::WorkshopStaff,
+        [this, id] { win->dialogController.addPartToOrder(id); });
     add("Убрать деталь из заказа…", MainWindow::WorkshopStaff, [this] { win->onOrderItem(1, true); });
 }

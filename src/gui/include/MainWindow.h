@@ -25,6 +25,9 @@ class QPushButton;
 class QStackedWidget;
 class QTableView;
 class QTimer;
+class QCalendarWidget;
+class MonthOnlyCalendar;
+class QTableWidget;
 class LogTableModel;
 class SortProxy;
 class Workshop;
@@ -64,10 +67,16 @@ private:
         QPushButton* takeButton = nullptr;
         QWidget* cardsBar = nullptr;
         std::array<QLabel*, 4> cardValues{};
-        std::array<QPushButton*, 6> navButtons{};
+        std::array<QPushButton*, 7> navButtons{};
         QTimer* timer = nullptr;
         std::array<SortProxy*, 6> proxies{};
         std::array<QTableView*, 6> tables{};
+        QPushButton* logPreviousButton = nullptr;
+        QPushButton* logNextButton = nullptr;
+        QLabel* logPageLabel = nullptr;
+        MonthOnlyCalendar* masterCalendar = nullptr;
+        QTableWidget* masterWorkloadTable = nullptr;
+        QLabel* masterCalendarCaption = nullptr;
     };
 
     struct ModelData {
@@ -79,7 +88,7 @@ private:
         LogTableModel* log = nullptr;
     };
 
-    enum Tab { ClientsTab = 0, WatchesTab, MastersTab, OrdersTab, PartsTab, LogTab };
+    enum Tab { ClientsTab = 0, WatchesTab, MastersTab, OrdersTab, PartsTab, LogTab, CalendarTab };
 
     enum Who { ForGuest = 1, ForMaster = 2, ForReception = 4, ForAdmin = 8 };
     static constexpr int Everyone = ForGuest | ForMaster | ForReception | ForAdmin;
@@ -96,9 +105,10 @@ private:
     QWidget* makeCard(const QString& tone, const QString& caption, QLabel*& valueLabel);
     QTableView* addTable(QAbstractItemModel* model, Tab tab);
     void fitColumns(Tab tab);
+    QWidget* buildMasterCalendar(QWidget* parent);
+    void refreshMasterCalendar();
 
     bool allowed(int who) const;
-    bool ownsOrder(int orderId) const;
     int selectedId(Tab tab) const;
     Tab currentTab() const { return static_cast<Tab>(ui.pages->currentIndex()); }
     bool pick(const QString& title, const Choices& choices, int& id);
@@ -122,8 +132,6 @@ private:
     void onPartStock(bool writeOff);
     void onOrderItem(int kind, bool remove);
     void onSessionAction(int mode);
-    Choices watchChoices(bool onlyWithoutActiveOrder) const;
-    Choices orderChoices(bool onlyOwnOrders) const;
 
     Workshop* workshop;
     SessionData session;

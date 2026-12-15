@@ -33,4 +33,8 @@ private:
     std::string partsFile   = "parts.txt";
     std::string accountsFile = "accounts.txt";
     std::string logFile = "log.txt";
+    std::string partRequestsFile = "part_requests.txt";
+    std::string notificationsFile = "notifications.txt";
+    std::string servicesFile = "services.txt";
+    std::string defaultServicesFile = "services_defaults.txt";
 };

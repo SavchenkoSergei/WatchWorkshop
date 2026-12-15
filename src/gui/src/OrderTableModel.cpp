@@ -31,9 +31,9 @@ OrderTableModel::OrderTableModel(OrderRepo& repo, QObject* parent)
 }
 
 QBrush OrderTableModel::deadlineBrush(int left) {
-    if (left < 0) return QBrush(QColor("#c0392b"));           // просрочен
-    if (left <= 1) return QBrush(QColor("#d68910"));          // срок поджимает
-    return { QBrush(QColor("#ffffff")) };
+    if (left < 0) return QBrush(QColor("#c0392b"));
+    if (left <= 1) return QBrush(QColor("#d68910"));
+    return {};
 }
 
 QVariant OrderTableModel::displayText(const Order& o, int column, bool finished, int left) const {
@@ -76,7 +76,8 @@ QVariant OrderTableModel::data(const QModelIndex& index, int role) const {
     if (role == Qt::ToolTipRole) role = Qt::DisplayRole;
     if (role == Qt::UserRole && column == 5) return statusColor(o.getStatus());
     if (role == Qt::UserRole + 1 && column == 8) return finished ? 100000 : left;
-    if (role == Qt::ForegroundRole && column == 8 && !finished) return deadlineBrush(left);
+    if (role == Qt::ForegroundRole && column == 8 && !finished && left <= 1)
+        return deadlineBrush(left);
     if (role != Qt::DisplayRole) return {};
 
     return displayText(o, column, finished, left);

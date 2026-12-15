@@ -1,8 +1,13 @@
 #include "Workshop.h"
+#include "AccountManager.h"
+#include "PartReservationManager.h"
 
 #include <algorithm>
 #include <format>
 #include <ranges>
+#include <tuple>
+
+#include <utility>
 
 #include "Dates.h"
 #include "Exceptions.h"
@@ -35,6 +40,20 @@ namespace {
         checkText(p.getName(), "Наименование");
         if (p.getQuantity() < 0) throw InvalidInputException("Количество");
         if (p.getPrice() < 0) throw InvalidInputException("Цена");
+        if (p.getFitments().empty() && p.getOriginalFor().empty())
+            throw InvalidInputException("Укажите хотя бы одну оригинальную или совместимую модель часов");
+        for (const PartFitment& fitment : p.getOriginalFor()) {
+            if (fitment.brand.empty() && fitment.model.empty())
+                throw InvalidInputException("Оригинальная применимость не может быть пустой");
+            if (!fitment.brand.empty()) checkText(fitment.brand, "Марка оригинальной модели");
+            if (!fitment.model.empty()) checkText(fitment.model, "Модель оригинальной модели");
+        }
+        for (const PartFitment& fitment : p.getFitments()) {
+            if (fitment.brand.empty() && fitment.model.empty())
+                throw InvalidInputException("Совместимость не может быть пустой (укажите марку и/или модель)");
+            if (!fitment.brand.empty()) checkText(fitment.brand, "Марка совместимых часов");
+            if (!fitment.model.empty()) checkText(fitment.model, "Модель совместимых часов");
+        }
     }
 
     void checkWatchFields(const Watch& w) {
@@ -80,7 +99,8 @@ namespace {
     }
 }
 
-Workshop::Workshop(std::string dataDir) : storage(std::move(dataDir)) {}
+Workshop::Workshop(std::string dataDir)
+    : storage(std::move(dataDir)), partReservationManager(*this), accountManager_(*this) {}
 
 void Workshop::setActor(const std::string& login, Role role, int masterId) {
     actor = Actor{ login, role, masterId };
@@ -135,6 +155,17 @@ void Workshop::updateClient(int id, const Client& client) {
 void Workshop::updateWatch(int id, const Watch& watch) {
     checkRoles(actor.role, { Role::Reception, Role::Admin }, "часы изменяет ресепшен");
     checkWatchFields(watch);
+    const Watch& current = watches.findById(id);
+    const bool hasPartReferences = std::ranges::any_of(orders, [&](const Order& order) {
+        if (!order.getWatch() || order.getWatch()->getId() != id) return false;
+        if (!order.getUsedParts().empty()) return true;
+        return std::ranges::any_of(partRequests, [&order](const PartRequest& request) {
+            return request.orderId == order.getId();
+        });
+    });
+    if (hasPartReferences && (validation::foldCase(current.getBrand()) != validation::foldCase(watch.getBrand()) ||
+        validation::foldCase(current.getModel()) != validation::foldCase(watch.getModel())))
+        throw InvalidInputException("Марку и модель часов нельзя менять, пока для их заказов назначены или ожидаются детали");
     Client& owner = clients.findById(watch.getClientId());
     const std::string& serial = watch.getSerialNumber();
     if (watches.findIf([id, &serial](const Watch& w) { return w.getId() != id && w.getSerialNumber() == serial; })
@@ -161,14 +192,16 @@ bool Workshop::addPart(const Part& part) {
     checkPart(part);
     const std::string name = validation::foldCase(part.getName());
     const std::string category = validation::foldCase(part.getCategory());
-    if (auto same = parts.findIf([&name, &category](const Part& p) {
-        return validation::foldCase(p.getName()) == name && validation::foldCase(p.getCategory()) == category;
+    if (auto same = parts.findIf([&](const Part& p) {
+        return validation::foldCase(p.getName()) == name &&
+            validation::foldCase(p.getCategory()) == category && p.hasSameFitmentDefinition(part);
         });
         same != parts.end()) {
         if (part.getQuantity() <= 0) throw InvalidInputException("Количество (укажите, сколько привезли)");
         same->addStock(part.getQuantity());
-        appendLog(actionLog, actor, "Деталь: приём партии (уже была на складе)", std::format("{}, количество +{}, остаток {}", 
+        appendLog(actionLog, actor, "Деталь: приём партии (уже была на складе)", std::format("{}, количество +{}, остаток {}",
             same->getName(), part.getQuantity(), same->getQuantity()));
+        partReservationManager.reconcilePartRequests(same->getId());
         return true;
     }
     Part p = part;
@@ -181,10 +214,21 @@ bool Workshop::addPart(const Part& part) {
 void Workshop::updatePart(int id, const Part& part) {
     checkRoles(actor.role, { Role::Admin }, "детали изменяет администратор");
     checkPart(part);
+    const Part& current = parts.findById(id);
+    const bool isUsed = std::ranges::any_of(orders, [&current](const Order& order) {
+        return std::ranges::find(order.getUsedParts(), &current) != order.getUsedParts().end();
+    });
+    const bool isRequested = std::ranges::any_of(partRequests, [id](const PartRequest& request) {
+        return request.partId == id;
+    });
+    if ((isUsed || isRequested) && !current.hasSameFitmentDefinition(part))
+        throw InvalidInputException("Тип и совместимость детали нельзя менять после её назначения заказу");
+    const int previousQuantity = current.getQuantity();
     Part p = part;
     p.setId(id);
     parts.update(id, p);
     appendLog(actionLog, actor, "Деталь изменена", std::format("{} (id {}), остаток {}", part.getName(), id, part.getQuantity()));
+    if (part.getQuantity() > previousQuantity) partReservationManager.reconcilePartRequests(id);
 }
 
 void Workshop::adjustPartStock(int partId, int delta) {
@@ -195,11 +239,13 @@ void Workshop::adjustPartStock(int partId, int delta) {
         Part& part = parts.findById(partId);
         part.addStock(delta);
         appendLog(actionLog, actor, "Деталь: приём партии", std::format("{}, количество +{}, остаток {}", part.getName(), delta, part.getQuantity()));
+        partReservationManager.reconcilePartRequests(partId);
     }
     else if (delta < 0) {
         checkRoles(actor.role, { Master, Admin }, "детали списывает мастер");
         Part& part = parts.findById(partId);
         const int qty = -delta;
+        partReservationManager.reconcilePartRequests(partId);
         part.writeOff(qty);
         appendLog(actionLog, actor, "Деталь списана", std::format("{}, количество {}, остаток {}", part.getName(), qty, part.getQuantity()));
     }
@@ -245,6 +291,8 @@ void Workshop::removeMaster(int id) {
 void Workshop::removePart(int id) {
     checkRoles(actor.role, { Role::Admin }, "удаляет администратор");
     const Part& part = parts.findById(id);
+    if (std::ranges::any_of(partRequests, [id](const PartRequest& request) { return request.partId == id; }))
+        throw ObjectInUseException("деталь ожидается в очереди заказов");
     const Part* ptr = &part;
     const std::string name = part.getName();
     if (orders.findIf([ptr](const Order& o) {
@@ -253,6 +301,7 @@ void Workshop::removePart(int id) {
         }) != orders.end())
         throw ObjectInUseException("деталь используется в заказе");
     const int left = part.getQuantity();
+    std::erase_if(partRequests, [id](const PartRequest& request) { return request.partId == id; });
     parts.removeById(id);
     appendLog(actionLog, actor, "Деталь удалена", std::format("{}, остаток на момент удаления {}", name, left));
 }
@@ -263,13 +312,17 @@ void Workshop::removeOrder(int id) {
     Order& order = orders.findById(id);
     const std::string label = orderLabel(order);
     int returned = 0;
+    std::vector<int> returnedPartIds;
     if (order.getStatus() < Ready) {
         for (Part* p : order.getUsedParts()) {
             p->addStock(1);
+            returnedPartIds.push_back(p->getId());
             ++returned;
         }
     }
+    std::erase_if(partRequests, [id](const PartRequest& request) { return request.orderId == id; });
     orders.removeById(id);
+    for (const int partId : returnedPartIds) partReservationManager.reconcilePartRequests(partId);
     const std::string suffix = returned ? std::format(", возвращено деталей на склад: {}", returned) : "";
     appendLog(actionLog, actor, "Заказ удалён", std::format("{}{}", label, suffix));
 }
@@ -323,6 +376,19 @@ void Workshop::takeOrder(int orderId) {
     appendLog(actionLog, actor, "Заказ взят мастером", std::format("{}: {}", orderLabel(order), personName(master.getLastName(), master.getFirstName())));
 }
 
+void PartReservationManager::reconcilePartsForOrder(int orderId) {
+    Workshop& workshop = workshop_;
+    const Order& order = workshop.orders.findById(orderId);
+    std::vector<int> partIds;
+    for (const Part* part : order.getUsedParts()) partIds.push_back(part->getId());
+    for (const PartRequest& request : workshop.partRequests)
+        if (request.orderId == orderId) partIds.push_back(request.partId);
+    std::ranges::sort(partIds);
+    const auto uniqueEnd = std::unique(partIds.begin(), partIds.end());
+    partIds.erase(uniqueEnd, partIds.end());
+    for (const int partId : partIds) workshop.partReservationManager.reconcilePartRequests(partId);
+}
+
 void Workshop::addService(int orderId, std::shared_ptr<Service> service) {
     Order& order = orders.findById(orderId);
     checkOrderAccess(actor, order, { Role::Reception, Role::Admin }, "услуги добавляет мастер своего заказа или ресепшен");
@@ -330,6 +396,7 @@ void Workshop::addService(int orderId, std::shared_ptr<Service> service) {
     const std::string name = service ? service->getName() : "";
     order.addService(std::move(service));
     appendLog(actionLog, actor, "Услуга добавлена в заказ", std::format("{}: {}", orderLabel(order), name));
+    partReservationManager.reconcilePartsForOrder(orderId);
 }
 
 void Workshop::removeService(int orderId, std::size_t serviceIndex) {
@@ -340,26 +407,229 @@ void Workshop::removeService(int orderId, std::size_t serviceIndex) {
         ? order.getServices()[serviceIndex]->getName() : "";
     order.removeService(serviceIndex);
     appendLog(actionLog, actor, "Услуга удалена из заказа", std::format("{}: {}", orderLabel(order), name));
+    partReservationManager.reconcilePartsForOrder(orderId);
+}
+
+void PartReservationManager::addMasterNotification(int masterId, std::string message) {
+    if (masterId != 0 && !message.empty())
+        workshop_.notifications.push_back({ masterId, std::move(message) });
+}
+
+std::vector<std::string> Workshop::takeNotifications(int masterId) {
+    std::vector<std::string> result;
+    for (auto it = notifications.begin(); it != notifications.end();) {
+        if (it->masterId == masterId) {
+            result.push_back(std::move(it->message));
+            it = notifications.erase(it);
+        }
+        else {
+            ++it;
+        }
+    }
+    return result;
+}
+
+std::vector<PartQueueEntry> Workshop::getPartQueue(int partId) const {
+    const Part& part = parts.findById(partId);
+    struct OrderedEntry {
+        PartQueueEntry entry;
+        std::string acceptDate;
+    };
+    std::vector<OrderedEntry> entries;
+
+    const auto addEntry = [&entries](const Order& order, bool allocated) {
+        const Master* master = order.getMaster();
+        entries.push_back({
+            { order.getId(), master ? personName(master->getLastName(), master->getFirstName()) : "Не назначен",
+              order.plannedDate(), statusToString(order.getStatus()), allocated },
+            order.getAcceptDate()
+        });
+    };
+
+    for (const Order& order : orders) {
+        if (order.getStatus() >= OrderStatus::Ready) continue;
+        if (std::ranges::find(order.getUsedParts(), &part) != order.getUsedParts().end())
+            addEntry(order, true);
+    }
+
+    for (const PartRequest& request : partRequests) {
+        if (request.partId != partId) continue;
+        const auto it = orders.findIf([&request](const Order& order) {
+            return order.getId() == request.orderId;
+        });
+        if (it == orders.end() || it->getStatus() >= OrderStatus::Ready) continue;
+        const bool alreadyAllocated = std::ranges::any_of(entries, [&request](const OrderedEntry& entry) {
+            return entry.entry.orderId == request.orderId && entry.entry.allocated;
+        });
+        if (!alreadyAllocated) addEntry(*it, false);
+    }
+
+    std::ranges::sort(entries, [](const OrderedEntry& left, const OrderedEntry& right) {
+        return std::tuple{ left.entry.plannedDate, left.acceptDate, left.entry.orderId } <
+            std::tuple{ right.entry.plannedDate, right.acceptDate, right.entry.orderId };
+    });
+
+    std::vector<PartQueueEntry> result;
+    result.reserve(entries.size());
+    for (OrderedEntry& entry : entries) result.push_back(std::move(entry.entry));
+    return result;
+}
+
+void PartReservationManager::reconcilePartRequests(int partId, int requestingOrderId) {
+    Workshop& workshop = workshop_;
+    Part& part = workshop.parts.findById(partId);
+
+    struct Candidate {
+        Order* order = nullptr;
+        bool allocated = false;
+        bool pending = false;
+    };
+    std::vector<Candidate> candidates;
+
+    for (Order& order : workshop.orders) {
+        if (order.getStatus() >= OrderStatus::Ready) continue;
+        const auto used = order.getUsedParts();
+        const bool hasPart = std::ranges::find(used, &part) != used.end();
+        if (hasPart && order.getStatus() == OrderStatus::Accepted)
+            candidates.push_back({ &order, true, false });
+    }
+
+    for (const PartRequest& request : workshop.partRequests) {
+        if (request.partId != partId) continue;
+        const auto orderIt = workshop.orders.findIf([&request](const Order& order) {
+            return order.getId() == request.orderId;
+        });
+        if (orderIt == workshop.orders.end() || orderIt->getStatus() >= OrderStatus::Ready) continue;
+        const bool alreadyListed = std::ranges::any_of(candidates, [&request](const Candidate& candidate) {
+            return candidate.order->getId() == request.orderId;
+        });
+        if (!alreadyListed)
+            candidates.push_back({ &*orderIt, false, true });
+    }
+
+    if (candidates.empty()) return;
+
+    std::ranges::sort(candidates, [](const Candidate& left, const Candidate& right) {
+        return std::tuple{ left.order->plannedDate(), left.order->getAcceptDate(), left.order->getId() } <
+            std::tuple{ right.order->plannedDate(), right.order->getAcceptDate(), right.order->getId() };
+    });
+
+    const std::size_t reservedCount = static_cast<std::size_t>(std::ranges::count_if(
+        candidates, [](const Candidate& candidate) { return candidate.allocated; }));
+    const std::size_t capacity = static_cast<std::size_t>(part.getQuantity()) + reservedCount;
+    const std::size_t winnerCount = std::min(capacity, candidates.size());
+
+    for (std::size_t i = winnerCount; i < candidates.size(); ++i) {
+        Candidate& candidate = candidates[i];
+        if (!candidate.allocated) continue;
+
+        candidate.order->removeUsedPart(&part);
+        part.addStock(1);
+        candidate.allocated = false;
+        candidate.pending = true;
+        if (!std::ranges::any_of(workshop.partRequests, [&](const PartRequest& request) {
+            return request.orderId == candidate.order->getId() && request.partId == partId;
+        })) {
+            workshop.partRequests.push_back({ candidate.order->getId(), partId });
+        }
+        if (const Master* master = candidate.order->getMaster()) {
+            addMasterNotification(master->getId(), std::format(
+                "Деталь «{}» снята с резерва заказа №{}: она передана заказу с более ранним дедлайном.",
+                part.getName(), candidate.order->getId()));
+        }
+        appendLog(workshop.actionLog, workshop.actor, "Перераспределение детали",
+            std::format("{} снята с заказа №{} в пользу более срочного заказа", part.getName(), candidate.order->getId()));
+    }
+
+    for (std::size_t i = 0; i < winnerCount; ++i) {
+        Candidate& candidate = candidates[i];
+        if (!candidate.allocated) {
+            part.writeOff(1);
+            candidate.order->addUsedPart(&part);
+            if (candidate.pending && candidate.order->getId() != requestingOrderId) {
+                if (const Master* master = candidate.order->getMaster()) {
+                    addMasterNotification(master->getId(), std::format(
+                        "Деталь «{}» поступила на склад и зарезервирована за заказом №{}.",
+                        part.getName(), candidate.order->getId()));
+                }
+            }
+            appendLog(workshop.actionLog, workshop.actor, "Деталь зарезервирована за заказом",
+                std::format("{}: заказ №{}, дедлайн {}", part.getName(), candidate.order->getId(),
+                    candidate.order->plannedDate()));
+        }
+    }
+
+    std::erase_if(workshop.partRequests, [&](const PartRequest& request) {
+        if (request.partId != partId) return false;
+        return std::ranges::any_of(candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(winnerCount),
+            [&request](const Candidate& candidate) { return candidate.order->getId() == request.orderId; });
+    });
+}
+
+PartRequestResult Workshop::requestPartForOrder(int orderId, int partId) {
+    Order& order = orders.findById(orderId);
+    Part& part = parts.findById(partId);
+    checkOrderAccess(actor, order, { Role::Admin }, "деталь запрашивает мастер своего заказа");
+    requireEditable(order);
+    if (!order.getWatch() || !part.isCompatibleWith(*order.getWatch()))
+        throw InvalidInputException("Деталь не указана как совместимая с этой моделью часов");
+
+    if (std::ranges::find(order.getUsedParts(), &part) != order.getUsedParts().end())
+        return { true, orderId, 0 };
+
+    if (std::ranges::any_of(partRequests, [orderId, partId](const PartRequest& request) {
+        return request.orderId == orderId && request.partId == partId;
+    })) {
+        return { false, 0, static_cast<int>(std::ranges::count_if(partRequests,
+            [partId](const PartRequest& request) { return request.partId == partId; })) };
+    }
+
+    partRequests.push_back({ orderId, partId });
+    appendLog(actionLog, actor, "Запрос детали для заказа",
+        std::format("{}: заказ №{}, дедлайн {}", part.getName(), orderId, order.plannedDate()));
+    partReservationManager.reconcilePartRequests(partId, orderId);
+
+    const bool allocated = std::ranges::find(order.getUsedParts(), &part) != order.getUsedParts().end();
+    const int winnerId = allocated ? orderId : [&] {
+        for (const Order& candidate : orders)
+            if (std::ranges::find(candidate.getUsedParts(), &part) != candidate.getUsedParts().end())
+                return candidate.getId();
+        return 0;
+    }();
+    const int waiting = static_cast<int>(std::ranges::count_if(partRequests,
+        [partId](const PartRequest& request) { return request.partId == partId; }));
+    if (!allocated && order.getMaster()) {
+        const auto winner = orders.findIf([winnerId](const Order& candidate) {
+            return winnerId != 0 && candidate.getId() == winnerId;
+        });
+        const bool anotherMasterOwnsThePart = winner != orders.end() && winner->getMaster() &&
+            winner->getMaster()->getId() != order.getMaster()->getId();
+        const std::string reason = anotherMasterOwnsThePart
+            ? std::format("Сейчас деталь закреплена за заказом №{} другого мастера.", winnerId)
+            : "Свободного экземпляра детали сейчас нет.";
+        partReservationManager.addMasterNotification(order.getMaster()->getId(), std::format(
+            "Запрос детали «{}» для заказа №{} ожидает. {} Приоритет определяется ближайшим дедлайном.",
+            part.getName(), orderId, reason));
+    }
+    return { allocated, winnerId, waiting };
 }
 
 void Workshop::addUsedPart(int orderId, int partId) {
-    Order& order = orders.findById(orderId);
-    Part& part = parts.findById(partId);
-    checkOrderAccess(actor, order, { Role::Admin }, "детали в заказ добавляет мастер своего заказа");
-    requireEditable(order);
-    part.writeOff(1);
-    order.addUsedPart(&part);
-    appendLog(actionLog, actor, "Деталь добавлена в заказ", std::format("{}: {}, количество 1, остаток {}", orderLabel(order), part.getName(),part.getQuantity()));
+    const PartRequestResult result = requestPartForOrder(orderId, partId);
+    if (!result.allocatedToCurrentOrder)
+        throw OutOfStockException("Деталь поставлена в очередь ожидания; приоритет определяется ближайшим дедлайном");
 }
 
 void Workshop::removeUsedPart(int orderId, int partId) {
     Order& order = orders.findById(orderId);
     Part& part = parts.findById(partId);
-    checkOrderAccess(actor, order, { Role::Admin }, "детали из заказа убирает мастер своего заказа");
+    checkOrderAccess(actor, order, { Role::Admin }, "деталь из заказа убирает мастер своего заказа");
     requireEditable(order);
     order.removeUsedPart(&part);
     part.addStock(1);
-    appendLog(actionLog, actor, "Деталь убрана из заказа", std::format("{}: {}, количество 1, остаток {}", orderLabel(order), part.getName(), part.getQuantity()));
+    appendLog(actionLog, actor, "Деталь убрана из заказа",
+        std::format("{}: {}, количество 1, остаток {}", orderLabel(order), part.getName(), part.getQuantity()));
+    partReservationManager.reconcilePartRequests(partId);
 }
 
 bool Workshop::isStatusAllowed(Role who, OrderStatus current, OrderStatus next) {
@@ -399,63 +669,77 @@ void Workshop::changeStatus(int orderId, OrderStatus next) {
         throw InvalidInputException("Мастер не назначен (нужен для статусов «В работе», «Готов», «Выдан»)");
 
     order.setStatus(next);
+    if (next >= Ready) {
+        std::erase_if(partRequests, [orderId](const PartRequest& request) { return request.orderId == orderId; });
+    }
     if (next == Issued) order.setIssueDate(dates::today());
     else if (prev == Issued) order.setIssueDate("");
     appendLog(actionLog, actor, "Смена статуса",
         std::format("{}: {} → {}", orderLabel(order), statusToString(prev), statusToString(next)));
 }
 
-Account Workshop::login(const std::string& login, const std::string& password) const {
-    const auto it = accounts.findIf([&login](const Account& a) { return a.getLogin() == login; });
-    if (it == accounts.end() || !it->checkPassword(password))
+
+
+Account AccountManager::login(const std::string& login, const std::string& password) const {
+    const auto it = workshop_.accounts.findIf([&login](const Account& account) {
+        return account.getLogin() == login;
+    });
+    if (it == workshop_.accounts.end() || !it->checkPassword(password))
         throw InvalidInputException("неверный логин или пароль");
     return *it;
 }
 
-void Workshop::addAccount(const std::string& login, const std::string& password, Role role, int masterId) {
-    checkRoles(actor.role, { Role::Admin }, "учётные записи создаёт администратор");
-    if (!validation::isValidLogin(login)) throw InvalidInputException("Логин (3-30 латинских букв, цифр или _)");
+void AccountManager::addAccount(const std::string& login, const std::string& password, Role role, int masterId) {
+    checkRoles(workshop_.actor.role, { Role::Admin }, "учётные записи создаёт администратор");
+    if (!validation::isValidLogin(login))
+        throw InvalidInputException("Логин (3-30 латинских букв, цифр или _)");
     if (password.size() < 4) throw InvalidInputException("Пароль (не короче 4 символов)");
     if (role == Role::Guest) throw InvalidInputException("Роль");
-    if (accounts.findIf([&login](const Account& a) { return a.getLogin() == login; }) != accounts.end())
+    if (workshop_.accounts.findIf([&login](const Account& account) {
+        return account.getLogin() == login;
+    }) != workshop_.accounts.end())
         throw InvalidInputException("Логин (уже занят)");
+
     if (role == Role::Master) {
-        masters.findById(masterId);
-        if (accounts.findIf([masterId](const Account& a) { return a.getMasterId() == masterId; })
-            != accounts.end())
+        workshop_.masters.findById(masterId);
+        if (workshop_.accounts.findIf([masterId](const Account& account) {
+            return account.getMasterId() == masterId;
+        }) != workshop_.accounts.end())
             throw InvalidInputException("Мастер (у него уже есть учётная запись)");
-    }
-    else {
+    } else {
         masterId = 0;
     }
-    accounts.add(Account(accounts.nextId(), login, Account::hashPassword(login, password), role, masterId));
-    appendLog(actionLog, actor, "Учётная запись создана", std::format("{}, роль: {}", login, roleToString(role)));
+
+    workshop_.accounts.add(Account(workshop_.accounts.nextId(), login,
+        Account::hashPassword(login, password), role, masterId));
+    appendLog(workshop_.actionLog, workshop_.actor, "Учётная запись создана",
+        std::format("{}, роль: {}", login, roleToString(role)));
 }
 
-void Workshop::removeAccount(int id) {
-    checkRoles(actor.role, { Role::Admin }, "учётные записи удаляет администратор");
-    const Account& acc = accounts.findById(id);
-    const std::string login = acc.getLogin();
-    if (acc.getRole() == Role::Admin) {
-        const auto admins = std::ranges::count_if(accounts, [](const Account& a) {
-            return a.getRole() == Role::Admin;
-            });
+void AccountManager::removeAccount(int id) {
+    checkRoles(workshop_.actor.role, { Role::Admin }, "учётные записи удаляет администратор");
+    const Account& account = workshop_.accounts.findById(id);
+    const std::string login = account.getLogin();
+    if (account.getRole() == Role::Admin) {
+        const auto admins = std::ranges::count_if(workshop_.accounts, [](const Account& item) {
+            return item.getRole() == Role::Admin;
+        });
         if (admins <= 1) throw ObjectInUseException("это последний администратор");
     }
-    accounts.removeById(id);
-    appendLog(actionLog, actor, "Учётная запись удалена", login);
+    workshop_.accounts.removeById(id);
+    appendLog(workshop_.actionLog, workshop_.actor, "Учётная запись удалена", login);
 }
 
-void Workshop::changePassword(int accountId, const std::string& newPassword) {
-    Account& acc = accounts.findById(accountId);
-    if (actor.role != Role::Admin && actor.login != acc.getLogin())
+void AccountManager::changePassword(int accountId, const std::string& newPassword) {
+    Account& account = workshop_.accounts.findById(accountId);
+    if (workshop_.actor.role != Role::Admin && workshop_.actor.login != account.getLogin())
         throw AccessDeniedException("пароль можно сменить только свой");
     if (newPassword.size() < 4) throw InvalidInputException("Пароль (не короче 4 символов)");
-    acc.setPasswordHash(Account::hashPassword(acc.getLogin(), newPassword));
-    appendLog(actionLog, actor, "Пароль изменён", acc.getLogin());
+    account.setPasswordHash(Account::hashPassword(account.getLogin(), newPassword));
+    appendLog(workshop_.actionLog, workshop_.actor, "Пароль изменён", account.getLogin());
 }
 
-void Workshop::ensureDefaultAccount() {
-    if (accounts.size() == 0)
-        accounts.add(Account(1, "admin", Account::hashPassword("admin", "admin"), Role::Admin, 0));
+void AccountManager::ensureDefaultAccount() {
+    if (workshop_.accounts.size() == 0)
+        workshop_.accounts.add(Account(1, "admin", Account::hashPassword("admin", "admin"), Role::Admin, 0));
 }

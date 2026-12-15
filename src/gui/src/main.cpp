@@ -1,5 +1,7 @@
 #include <QApplication>
+#include <QFileInfo>
 #include <QCoreApplication>
+#include <QStringList>
 #include <QMessageBox>
 #include <QSettings>
 
@@ -14,7 +16,19 @@ int main(int argc, char* argv[]) {
     QApplication::setStyle("Fusion");
     applyTheme(QSettings("WatchWorkshop", "WatchWorkshop").value("darkTheme", false).toBool());
 
-    Workshop workshop((QCoreApplication::applicationDirPath() + "/data").toStdString());
+    const QString dataDirectory = QCoreApplication::applicationDirPath() + "/data";
+    const QStringList requiredDataFiles{ "parts.txt", "services.txt" };
+    for (const QString& fileName : requiredDataFiles) {
+        const QString filePath = dataDirectory + "/" + fileName;
+        if (!QFileInfo::exists(filePath)) {
+            QMessageBox::critical(nullptr, "Файлы данных",
+                "Не найден файл данных:\n" + filePath +
+                "\n\nПроверьте, что папка data находится рядом с исполняемым файлом.");
+            return 1;
+        }
+    }
+
+    Workshop workshop(dataDirectory.toStdString());
     try {
         workshop.loadAll();
     }
@@ -22,7 +36,7 @@ int main(int argc, char* argv[]) {
         QMessageBox::warning(nullptr, "Загрузка данных",
             QString::fromUtf8(e.what()) + "\nФайлы данных переименованы в *.bak. Программа продолжит работу с пустыми данными.");
     }
-    workshop.ensureDefaultAccount();
+    workshop.accountManager().ensureDefaultAccount();
 
     LoginDialog login;
     while (login.exec() == QDialog::Accepted) {
@@ -32,7 +46,7 @@ int main(int argc, char* argv[]) {
         QString name = "Гость";
         if (!login.isGuest()) {
             try {
-                Account account = workshop.login(login.getLogin().toStdString(), login.getPassword().toStdString());
+                Account account = workshop.accountManager().login(login.getLogin().toStdString(), login.getPassword().toStdString());
                 role = account.getRole();
                 accountId = account.getId();
                 masterId = account.getMasterId();

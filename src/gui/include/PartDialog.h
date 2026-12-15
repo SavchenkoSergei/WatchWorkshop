@@ -1,9 +1,11 @@
 #pragma once
+
 #include <QDialog>
 
 #include "Part.h"
 
 class QLineEdit;
+class QPlainTextEdit;
 class QSpinBox;
 class QDoubleSpinBox;
 
@@ -16,8 +18,10 @@ public:
 private:
     void validate() const;
 
-    QLineEdit* nameEdit;
-    QLineEdit* categoryEdit;
-    QSpinBox* qtySpin;
-    QDoubleSpinBox* priceSpin;
+    QLineEdit* nameEdit = nullptr;
+    QLineEdit* categoryEdit = nullptr;
+    QPlainTextEdit* originalForEdit = nullptr;
+    QPlainTextEdit* fitmentsEdit = nullptr;
+    QSpinBox* qtySpin = nullptr;
+    QDoubleSpinBox* priceSpin = nullptr;
 };

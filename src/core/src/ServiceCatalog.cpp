@@ -3,46 +3,97 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <charconv>
 #include <string_view>
+#include <iomanip>
+#include <istream>
+#include <ostream>
+#include <stdexcept>
+#include <sstream>
+#include <utility>
+
+#include "Watch.h"
 
 #include "ChronographRepairService.h"
 #include "Exceptions.h"
 #include "MechanicalRepairService.h"
 #include "QuartzRepairService.h"
 
+namespace {
+    std::vector<ServiceTemplate>& serviceTemplates() {
+        static std::vector<ServiceTemplate> templates;
+        return templates;
+    }
+
+    bool validServiceTemplate(const ServiceTemplate& item) {
+        if (item.name.empty() || item.name.size() > 80 || item.basePrice < 0 || !std::isfinite(item.basePrice))
+            return false;
+        if (std::ranges::find(Watch::mechanismTypes(), item.mechanism) == Watch::mechanismTypes().end())
+            return false;
+        if (item.extra == ServiceExtra::Disassembly && item.mechanism != "механический") return false;
+        if (item.extra == ServiceExtra::Complications && item.mechanism != "хронограф") return false;
+        return true;
+    }
+}
+
 const std::vector<ServiceTemplate>& ServiceCatalog::all() {
-    using enum ServiceExtra;
-    static const std::vector<ServiceTemplate> list = {
-        {"Диагностика", "кварцевый", 10, None},
-        {"Замена элемента питания", "кварцевый", 8, None},
-        {"Замена стекла", "кварцевый", 25, None},
-        {"Замена ремешка или браслета", "кварцевый", 12, None},
-        {"Проверка и восстановление водозащиты", "кварцевый", 30, None},
-        {"Замена кварцевого механизма", "кварцевый", 45, None},
+    return serviceTemplates();
+}
 
-        {"Диагностика", "механический", 15, None},
-        {"Чистка и смазка механизма", "механический", 60, Disassembly},
-        {"Регулировка хода", "механический", 40, None},
-        {"Замена заводной головки и штока", "механический", 35, None},
-        {"Замена заводной пружины", "механический", 55, Disassembly},
-        {"Замена стекла", "механический", 30, None},
-        {"Реставрация механизма", "механический", 120, Disassembly},
-
-        {"Диагностика", "хронограф", 20, None},
-        {"Чистка и смазка хронографа", "хронограф", 100, Complications},
-        {"Настройка хронографа", "хронограф", 70, Complications},
-        {"Замена толкателей и кнопок", "хронограф", 50, None},
-        {"Ремонт календаря и фазы луны", "хронограф", 80, Complications},
-        {"Замена стекла", "хронограф", 35, None},
-    };
-    return list;
+void ServiceCatalog::setAllTemplates(std::vector<ServiceTemplate> templates) {
+    serviceTemplates() = std::move(templates);
 }
 
 std::vector<const ServiceTemplate*> ServiceCatalog::forMechanism(std::string_view mechanismType) {
     std::vector<const ServiceTemplate*> result;
-    for (const ServiceTemplate& t : all())
-        if (t.mechanism == mechanismType) result.push_back(&t);
+    for (const ServiceTemplate& item : all())
+        if (item.mechanism == mechanismType) result.push_back(&item);
     return result;
+}
+
+void ServiceCatalog::writeAll(std::ostream& out) {
+    const auto& templates = all();
+    out << "SERVICES_V2 " << templates.size() << '\n';
+    for (const ServiceTemplate& item : templates) {
+        out << std::quoted(item.name) << ' ' << std::quoted(item.mechanism) << ' '
+            << std::setprecision(10) << item.basePrice << ' ' << std::to_underlying(item.extra) << ' '
+            << (item.standard ? 1 : 0) << '\n';
+    }
+}
+
+bool ServiceCatalog::readAll(std::istream& in) {
+    std::string header;
+    if (!(in >> header)) throw FileCorruptedException("service catalog");
+
+    const bool version2 = header == "SERVICES_V2";
+    std::size_t count = 0;
+    if (version2) {
+        if (!(in >> count)) throw FileCorruptedException("service catalog");
+    } else {
+        const auto [ptr, error] = std::from_chars(header.data(), header.data() + header.size(), count);
+        if (error != std::errc{} || ptr != header.data() + header.size())
+            throw FileCorruptedException("service catalog");
+    }
+    if (count > 10000) throw FileCorruptedException("service catalog");
+
+    std::vector<ServiceTemplate> loaded;
+    loaded.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        ServiceTemplate item;
+        int extra = 0;
+        int standard = 0;
+        if (!(in >> std::quoted(item.name) >> std::quoted(item.mechanism) >> item.basePrice >> extra))
+            throw FileCorruptedException("service catalog");
+        if (version2 && (!(in >> standard) || (standard != 0 && standard != 1)))
+            throw FileCorruptedException("service catalog");
+        if (extra < 0 || extra > 2) throw FileCorruptedException("service catalog");
+        item.extra = static_cast<ServiceExtra>(extra);
+        item.standard = standard == 1;
+        if (!validServiceTemplate(item)) throw FileCorruptedException("service catalog");
+        loaded.push_back(std::move(item));
+    }
+    setAllTemplates(std::move(loaded));
+    return !version2;
 }
 
 namespace {

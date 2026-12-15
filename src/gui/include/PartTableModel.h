@@ -4,6 +4,9 @@
 
 class PartTableModel : public RepositoryTableModel<Part, std::list<Part>> {
 public:
-    explicit PartTableModel(PartRepo& repo, QObject* parent = nullptr);
+    PartTableModel(PartRepo& repo, Workshop& workshop, QObject* parent = nullptr);
     QVariant data(const QModelIndex& index, int role) const override;
+
+private:
+    Workshop& workshop_;
 };
