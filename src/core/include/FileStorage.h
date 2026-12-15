@@ -24,6 +24,10 @@ private:
 
     std::string path(const std::string& file) const;
     void quarantine() const;
+    void clearWorkshop(Workshop& workshop) const;
+    void loadServiceCatalog() const;
+    void loadPartRequests(Workshop& workshop) const;
+    void loadNotifications(Workshop& workshop) const;
 
     std::string dataDir;
     std::string clientsFile = "clients.txt";

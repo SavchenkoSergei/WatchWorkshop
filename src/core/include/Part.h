@@ -1,6 +1,7 @@
 #pragma once
 
 #include <compare>
+#include <format>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -17,6 +18,71 @@ struct PartFitment {
     bool operator==(const PartFitment&) const = default;
 };
 
+namespace part_serialization {
+    inline bool readFitments(std::istream& extra, std::istream& input,
+        std::vector<PartFitment>& destination) {
+        std::size_t count = 0;
+        if (!(extra >> count) || count > 1000) {
+            input.setstate(std::ios::failbit);
+            return false;
+        }
+        destination.reserve(count);
+        for (std::size_t index = 0; index < count; ++index) {
+            PartFitment fitment;
+            if (!(extra >> std::quoted(fitment.brand) >> std::quoted(fitment.model))) {
+                input.setstate(std::ios::failbit);
+                return false;
+            }
+            destination.emplace_back(std::move(fitment));
+        }
+        return true;
+    }
+
+    inline bool readVersion2(std::istream& extra, std::istream& input,
+        std::vector<PartFitment>& originalFor, std::vector<PartFitment>& fitments) {
+        std::string oemBrand;
+        if (!(extra >> std::quoted(oemBrand)) || !readFitments(extra, input, fitments)) return false;
+        if (!oemBrand.empty()) {
+            for (const PartFitment& fitment : fitments)
+                if (fitment.brand == oemBrand) originalFor.emplace_back(fitment);
+        }
+        return true;
+    }
+
+    inline bool readLegacy(std::istream& extra, std::istream& input,
+        std::vector<PartFitment>& originalFor, std::vector<PartFitment>& fitments) {
+        std::string legacyBrand;
+        std::string legacyModel;
+        bool legacyOriginal = false;
+        if (!(extra >> std::quoted(legacyBrand) >> std::quoted(legacyModel) >> legacyOriginal)) {
+            input.setstate(std::ios::failbit);
+            return false;
+        }
+        if (legacyBrand.empty() && legacyModel.empty()) return true;
+        PartFitment fitment{ std::move(legacyBrand), std::move(legacyModel) };
+        fitments.emplace_back(fitment);
+        if (legacyOriginal) originalFor.emplace_back(std::move(fitment));
+        return true;
+    }
+
+    inline bool readExtension(std::istream& input, std::vector<PartFitment>& originalFor,
+        std::vector<PartFitment>& fitments) {
+        std::string extension;
+        if (!std::getline(input, extension)) return false;
+        std::istringstream extra(extension);
+        std::string marker;
+        if (!(extra >> marker)) return true;
+        if (marker == "FITMENTS_V3") {
+            return readFitments(extra, input, originalFor) && readFitments(extra, input, fitments);
+        }
+        if (marker == "FITMENTS_V2")
+            return readVersion2(extra, input, originalFor, fitments);
+        extra.clear();
+        extra.str(extension);
+        return readLegacy(extra, input, originalFor, fitments);
+    }
+}
+
 class Part {
 public:
     Part() = default;
@@ -25,11 +91,11 @@ public:
 
     // Compatibility constructor for the previous OEM-brand based model.
     Part(int id, std::string name, std::string category, int quantity, double price,
-         std::string oemBrand, std::vector<PartFitment> fitments);
+         const std::string& oemBrand, std::vector<PartFitment> fitments);
 
     // Legacy constructor retained for reading and migrating the original parts.txt format.
     Part(int id, std::string name, std::string category, int quantity, double price,
-         std::string compatibleBrand, std::string compatibleModel, bool original);
+         PartFitment compatibleFitment, bool original);
 
     int getId() const { return id; }
     void setId(int newId) { id = newId; }
@@ -54,7 +120,7 @@ public:
 
     friend std::ostream& operator<<(std::ostream& os, const Part& part) {
         os << part.id << ' ' << std::quoted(part.name) << ' ' << std::quoted(part.category)
-           << ' ' << part.quantity << ' ' << std::setprecision(10) << part.price
+           << ' ' << part.quantity << ' ' << std::format("{:.10g}", part.price)
            << " FITMENTS_V3 " << part.originalFor.size();
         for (const PartFitment& fitment : part.originalFor)
             os << ' ' << std::quoted(fitment.brand) << ' ' << std::quoted(fitment.model);
@@ -71,62 +137,8 @@ public:
         part.originalFor.clear();
         part.fitments.clear();
         if (is.eof()) return is;
-
-        std::string extension;
-        if (!std::getline(is, extension)) return is;
-        std::istringstream extra(extension);
-        std::string marker;
-        if (!(extra >> marker)) return is;
-
-        const auto readFitments = [&extra, &is](std::vector<PartFitment>& destination) {
-            std::size_t count = 0;
-            if (!(extra >> count) || count > 1000) {
-                is.setstate(std::ios::failbit);
-                return false;
-            }
-            destination.reserve(count);
-            for (std::size_t i = 0; i < count; ++i) {
-                PartFitment fitment;
-                if (!(extra >> std::quoted(fitment.brand) >> std::quoted(fitment.model))) {
-                    is.setstate(std::ios::failbit);
-                    return false;
-                }
-                destination.push_back(std::move(fitment));
-            }
-            return true;
-        };
-
-        if (marker == "FITMENTS_V3") {
-            if (!readFitments(part.originalFor)) return is;
-            if (!readFitments(part.fitments)) return is;
-            return is;
-        }
-
-        if (marker == "FITMENTS_V2") {
-            std::string oemBrand;
-            if (!(extra >> std::quoted(oemBrand)) || !readFitments(part.fitments)) return is;
-            if (!oemBrand.empty()) {
-                for (const PartFitment& fitment : part.fitments)
-                    if (fitment.brand == oemBrand) part.originalFor.push_back(fitment);
-            }
-            return is;
-        }
-
-        // Original legacy format: compatible brand, compatible model, original flag.
-        extra.clear();
-        extra.str(extension);
-        std::string legacyBrand;
-        std::string legacyModel;
-        bool legacyOriginal = false;
-        if (!(extra >> std::quoted(legacyBrand) >> std::quoted(legacyModel) >> legacyOriginal)) {
+        if (!part_serialization::readExtension(is, part.originalFor, part.fitments))
             is.setstate(std::ios::failbit);
-            return is;
-        }
-        if (!legacyBrand.empty() || !legacyModel.empty()) {
-            const PartFitment fitment{ legacyBrand, legacyModel };
-            part.fitments.push_back(fitment);
-            if (legacyOriginal) part.originalFor.push_back(fitment);
-        }
         return is;
     }
 

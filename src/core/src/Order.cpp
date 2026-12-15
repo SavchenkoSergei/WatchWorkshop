@@ -46,6 +46,12 @@ double Order::totalCost() const {
     return sum;
 }
 
+double Order::estimatedLaborHours() const {
+    double total = 0.0;
+    for (const auto& service : services) total += service->getEstimatedLaborHours();
+    return total;
+}
+
 int Order::deadlineDays() const {
     int days = 0;
     for (const auto& s : services) days += s->calculateDuration();

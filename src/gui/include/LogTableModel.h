@@ -10,7 +10,7 @@ public:
     explicit LogTableModel(LogRepo& repo, QObject* parent = nullptr);
     QVariant data(const QModelIndex& index, int role) const override;
     QVariant headerData(int section, Qt::Orientation orientation, int role) const override;
-    int rowCount(const QModelIndex& parent = {}) const override;
+    int rowCount(const QModelIndex& parent = QModelIndex()) const override;
     void setPage(int page);
     void toggleSort(int column);
     void refresh();

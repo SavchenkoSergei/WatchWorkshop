@@ -27,7 +27,7 @@ namespace {
 
 OrderTableModel::OrderTableModel(OrderRepo& repo, QObject* parent)
     : RepositoryTableModel(repo, { "ID", "Клиент", "Часы", "Мастер", "Услуги", "Статус", "Принят",
-                                  "Плановая дата", "Осталось", "Выдан", "Стоимость, BYN" }, parent) {
+                                  "Плановая дата", "Оценка работы, ч", "Осталось", "Выдан", "Стоимость, BYN" }, parent) {
 }
 
 QBrush OrderTableModel::deadlineBrush(int left) {
@@ -54,13 +54,14 @@ QVariant OrderTableModel::displayText(const Order& o, int column, bool finished,
     case 5: return QString::fromStdString(statusToString(o.getStatus()));
     case 6: return QString::fromStdString(o.getAcceptDate());
     case 7: return QString::fromStdString(o.plannedDate());
-    case 8:
+    case 8: return QString::number(o.estimatedLaborHours(), 'f', 2);
+    case 9:
         if (finished) return QString("—");
         if (left < 0) return QString("просрочен на %1 дн.").arg(-left);
         if (left == 0) return QString("сегодня");
         return QString("%1 дн.").arg(left);
-    case 9: return o.getIssueDate().empty() ? QString("—") : QString::fromStdString(o.getIssueDate());
-    case 10: return QString::number(o.totalCost(), 'f', 2);
+    case 10: return o.getIssueDate().empty() ? QString("—") : QString::fromStdString(o.getIssueDate());
+    case 11: return QString::number(o.totalCost(), 'f', 2);
     default: return {};
     }
 }
@@ -75,8 +76,8 @@ QVariant OrderTableModel::data(const QModelIndex& index, int role) const {
 
     if (role == Qt::ToolTipRole) role = Qt::DisplayRole;
     if (role == Qt::UserRole && column == 5) return statusColor(o.getStatus());
-    if (role == Qt::UserRole + 1 && column == 8) return finished ? 100000 : left;
-    if (role == Qt::ForegroundRole && column == 8 && !finished && left <= 1)
+    if (role == Qt::UserRole + 1 && column == 9) return finished ? 100000 : left;
+    if (role == Qt::ForegroundRole && column == 9 && !finished && left <= 1)
         return deadlineBrush(left);
     if (role != Qt::DisplayRole) return {};
 

@@ -106,7 +106,7 @@ Part PartDialog::getPart() const {
         for (const QString& line : lines) {
             const QStringList fields = line.split('|');
             if (fields.size() != 2) continue;
-            fitments.push_back({ fields[0].trimmed().toStdString(), fields[1].trimmed().toStdString() });
+            fitments.emplace_back(PartFitment{ fields[0].trimmed().toStdString(), fields[1].trimmed().toStdString() });
         }
         return fitments;
     };

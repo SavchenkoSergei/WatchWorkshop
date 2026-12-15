@@ -62,7 +62,7 @@ public:
         bool emphasized = false;
     };
 
-    explicit MonthOnlyCalendar(QWidget* parent = nullptr) : QCalendarWidget(parent) {}
+    using QCalendarWidget::QCalendarWidget;
 
     void setDayStyles(QHash<QDate, DayStyle> styles, bool darkTheme) {
         dayStyles_ = std::move(styles);
@@ -133,8 +133,6 @@ namespace {
         "+ Клиент", "+ Часы", "+ Мастер", "+ Заказ", "+ Деталь", "", "" };
     constexpr int kMaxColumnWidth = 340;
     constexpr double kMasterDailyCapacityHours = 8.0;
-    // Calendar effort estimate, separate from the order deadline in working days.
-    constexpr double kHoursPerDurationUnit = 1.25;
 
     struct CalendarTask {
         const Order* order = nullptr;
@@ -190,13 +188,191 @@ namespace {
                 }
                 const double allocated = std::min(remaining, available);
                 dailyLoad.hours += allocated;
-                dailyLoad.segments.push_back({ task.order, allocated, task.remainingHours });
                 remaining -= allocated;
+                dailyLoad.segments.emplace_back(CalendarOrderSegment{ task.order, allocated, remaining });
                 schedule.projectedCompletion[task.order->getId()] = day;
                 if (remaining > 0.001) day = nextWorkingDate(day.addDays(1));
             }
         }
         return schedule;
+    }
+
+    std::vector<CalendarTask> buildCalendarTasks(const OrderRepo& orders, const QDate& today) {
+        std::vector<CalendarTask> tasks;
+        tasks.reserve(static_cast<std::size_t>(orders.size()));
+        using enum OrderStatus;
+        for (const Order& order : orders) {
+            if (!order.getMaster() || order.getStatus() >= Ready) continue;
+            double remainingShare = 1.0;
+            switch (order.getStatus()) {
+            case Accepted: remainingShare = 1.0; break;
+            case Diagnostics: remainingShare = 0.70; break;
+            case InProgress: remainingShare = 0.35; break;
+            case Ready:
+            case Issued: continue;
+            }
+            const double estimatedHours = order.estimatedLaborHours() * remainingShare;
+            if (estimatedHours <= 0.001) continue;
+            QDate accepted = QDate::fromString(QString::fromStdString(order.getAcceptDate()), Qt::ISODate);
+            QDate due = QDate::fromString(QString::fromStdString(order.plannedDate()), Qt::ISODate);
+            if (!accepted.isValid()) accepted = today;
+            if (!due.isValid()) due = QDate(9999, 12, 31);
+            tasks.emplace_back(CalendarTask{ &order, order.getMaster()->getId(), due, accepted,
+                estimatedHours, std::to_underlying(order.getStatus()) });
+        }
+        return tasks;
+    }
+
+    QDate planCompletionDate(const CalendarSchedule& schedule) {
+        QDate result;
+        for (const auto& [orderId, completionDate] : schedule.projectedCompletion) {
+            static_cast<void>(orderId);
+            if (!result.isValid() || completionDate > result) result = completionDate;
+        }
+        return result;
+    }
+
+    bool hasLateProjection(const CalendarOrderSegment& segment, const CalendarSchedule& schedule) {
+        const auto completion = schedule.projectedCompletion.find(segment.order->getId());
+        const QDate due = QDate::fromString(QString::fromStdString(segment.order->plannedDate()), Qt::ISODate);
+        return completion != schedule.projectedCompletion.end() && due.isValid() && completion->second > due;
+    }
+
+    MonthOnlyCalendar::DayStyle calendarDayStyle(const CalendarSchedule& schedule,
+        const QDate& date, bool darkTheme) {
+        int orderCount = 0;
+        int masterCount = 0;
+        double totalHours = 0.0;
+        bool lateProjection = false;
+        for (const auto& [masterId, masterDays] : schedule.byMaster) {
+            static_cast<void>(masterId);
+            const auto dayIt = masterDays.find(date);
+            if (dayIt == masterDays.end()) continue;
+            ++masterCount;
+            totalHours += dayIt->second.hours;
+            orderCount += static_cast<int>(dayIt->second.segments.size());
+            for (const CalendarOrderSegment& segment : dayIt->second.segments)
+                lateProjection = lateProjection || hasLateProjection(segment, schedule);
+        }
+
+        const std::string isoDate = date.toString(Qt::ISODate).toStdString();
+        const QString holidayName = QString::fromStdString(dates::holidayName(isoDate));
+        const QString nonWorkingName = QString::fromStdString(dates::nonWorkingDayName(isoDate));
+        const QString transferName = QString::fromStdString(dates::workingDayTransferName(isoDate));
+        const bool nonWorkingDay = !dates::isWorkingDay(isoDate);
+
+        MonthOnlyCalendar::DayStyle style;
+        if (!holidayName.isEmpty()) {
+            style.background = darkTheme ? QColor("#55343d") : QColor("#ffe5e8");
+            style.foreground = darkTheme ? QColor("#ffabb5") : QColor("#a3293a");
+            style.emphasized = true;
+            style.tooltip = holidayName;
+        } else if (nonWorkingDay) {
+            style.background = darkTheme ? QColor("#292f39") : QColor("#e9edf2");
+            style.foreground = darkTheme ? QColor("#aab2bd") : QColor("#687384");
+            style.tooltip = nonWorkingName.isEmpty() ? QStringLiteral("Выходной день") : nonWorkingName;
+        } else if (!transferName.isEmpty()) {
+            style.background = darkTheme ? QColor("#244d38") : QColor("#e0f2e6");
+            style.foreground = darkTheme ? QColor("#9bd5ad") : QColor("#287744");
+            style.emphasized = true;
+            style.tooltip = transferName;
+        }
+        if (orderCount > 0) {
+            style.background = lateProjection
+                ? (darkTheme ? QColor("#843d38") : QColor("#c94d43"))
+                : (darkTheme ? QColor("#176b9b") : QColor("#1686c4"));
+            style.foreground = QColor("#ffffff");
+            style.emphasized = true;
+            style.tooltip = QString("Запланировано: %1 ч суммарно · занято мастеров: %2 · заказов: %3%4")
+                .arg(totalHours, 0, 'f', 1).arg(masterCount).arg(orderCount)
+                .arg(lateProjection ? QStringLiteral(" · есть перенос за плановый дедлайн") : QString{});
+        }
+        return style;
+    }
+
+    QHash<QDate, MonthOnlyCalendar::DayStyle> buildCalendarDayStyles(
+        const CalendarSchedule& schedule, const QDate& firstDay, const QDate& lastDay, bool darkTheme) {
+        QHash<QDate, MonthOnlyCalendar::DayStyle> styles;
+        for (QDate date = firstDay; date <= lastDay; date = date.addDays(1))
+            styles.insert(date, calendarDayStyle(schedule, date, darkTheme));
+        return styles;
+    }
+
+    const MasterDayLoad* findMasterDayLoad(const CalendarSchedule& schedule, int masterId, const QDate& date) {
+        const auto masterIt = schedule.byMaster.find(masterId);
+        if (masterIt == schedule.byMaster.end()) return nullptr;
+        const auto dayIt = masterIt->second.find(date);
+        return dayIt == masterIt->second.end() ? nullptr : &dayIt->second;
+    }
+
+    QString formatCalendarOrderLine(const CalendarOrderSegment& segment, const CalendarSchedule& schedule) {
+        const Order& order = *segment.order;
+        const QString watch = order.getWatch()
+            ? QString::fromStdString(order.getWatch()->getBrand() + " " + order.getWatch()->getModel())
+            : QStringLiteral("часы не указаны");
+        const QDate due = QDate::fromString(QString::fromStdString(order.plannedDate()), Qt::ISODate);
+        const auto projected = schedule.projectedCompletion.find(order.getId());
+        const bool late = projected != schedule.projectedCompletion.end() && due.isValid() && projected->second > due;
+        const QString deadlineText = due.isValid()
+            ? QLocale(QLocale::Russian).toString(due, "d MMMM yyyy")
+            : QStringLiteral("не определён");
+        const QString forecastText = projected != schedule.projectedCompletion.end()
+            ? QLocale(QLocale::Russian).toString(projected->second, "d MMMM yyyy")
+            : QStringLiteral("не рассчитан");
+        const QString finishNote = late
+            ? QStringLiteral(" · задержка относительно срока: %1 календ. дн.").arg(due.daysTo(projected->second))
+            : QString{};
+        return QString("№%1 · %2 · оценка труда: %3 ч · на день: %4 ч · останется после дня: %5 ч · дедлайн: %6 · прогноз завершения: %7 · статус: %8%9")
+            .arg(order.getId()).arg(watch).arg(order.estimatedLaborHours(), 0, 'f', 2)
+            .arg(segment.hours, 0, 'f', 1).arg(segment.remainingHours, 0, 'f', 1)
+            .arg(deadlineText).arg(forecastText)
+            .arg(QString::fromStdString(statusToString(order.getStatus()))).arg(finishNote);
+    }
+
+    QString selectedDayFallback(const QDate& selectedDate) {
+        const std::string isoDate = selectedDate.toString(Qt::ISODate).toStdString();
+        const QString holiday = QString::fromStdString(dates::nonWorkingDayName(isoDate));
+        if (!holiday.isEmpty()) return QStringLiteral("Нерабочий день: ") + holiday;
+        if (!dates::isWorkingDay(isoDate)) return QStringLiteral("Выходной день");
+        if (const std::string transfer = dates::workingDayTransferName(isoDate); !transfer.empty())
+            return QString::fromStdString(transfer);
+        return QStringLiteral("Свободен");
+    }
+
+    QString masterOrderDetails(const MasterDayLoad* dayLoad, const QDate& selectedDate,
+        const CalendarSchedule& schedule) {
+        if (!dayLoad || dayLoad->segments.empty()) return selectedDayFallback(selectedDate);
+        QStringList lines;
+        for (const CalendarOrderSegment& segment : dayLoad->segments)
+            lines << formatCalendarOrderLine(segment, schedule);
+        return lines.join("\n");
+    }
+
+    void populateMasterWorkloadTable(QTableWidget& table, const MasterRepo& masters,
+        const CalendarSchedule& schedule, const QDate& selectedDate) {
+        table.setRowCount(static_cast<int>(masters.size()));
+        int row = 0;
+        for (const Master& master : masters) {
+            const MasterDayLoad* dayLoad = findMasterDayLoad(schedule, master.getId(), selectedDate);
+            const int count = dayLoad ? static_cast<int>(dayLoad->segments.size()) : 0;
+            const QString name = QString::fromStdString(master.getLastName() + " " + master.getFirstName());
+            auto nameItem = std::make_unique<QTableWidgetItem>(name);
+            auto hoursItem = std::make_unique<QTableWidgetItem>(dayLoad
+                ? QString("%1 / %2 ч").arg(dayLoad->hours, 0, 'f', 1).arg(kMasterDailyCapacityHours, 0, 'f', 0)
+                : QString("0 / %1 ч").arg(kMasterDailyCapacityHours, 0, 'f', 0));
+            hoursItem->setTextAlignment(Qt::AlignCenter);
+            auto countItem = std::make_unique<QTableWidgetItem>(QString::number(count));
+            countItem->setTextAlignment(Qt::AlignCenter);
+            const QString details = masterOrderDetails(dayLoad, selectedDate, schedule);
+            auto ordersItem = std::make_unique<QTableWidgetItem>(details);
+            ordersItem->setToolTip(details);
+            ordersItem->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+            table.setItem(row, 0, nameItem.release());
+            table.setItem(row, 1, hoursItem.release());
+            table.setItem(row, 2, countItem.release());
+            table.setItem(row, 3, ordersItem.release());
+            ++row;
+        }
     }
 
     QString toQString(std::string_view sv) {
@@ -289,12 +465,11 @@ void MainWindow::buildUi() {
     group->setExclusive(true);
     for (int i = 0; i < 7; ++i) {
         const auto tab = static_cast<Tab>(kNavOrder[i]);
-        const bool visible = tab == LogTab
-            ? session.role == Admin
-            : tab == CalendarTab
-                ? session.role != Guest
-                : (session.role == Reception || session.role == Admin ||
-                    tab == OrdersTab || tab == WatchesTab || tab == PartsTab);
+        const bool visible = (tab == LogTab && session.role == Admin) ||
+            (tab == CalendarTab && session.role != Guest) ||
+            (tab != LogTab && tab != CalendarTab &&
+                (session.role == Reception || session.role == Admin ||
+                    tab == OrdersTab || tab == WatchesTab || tab == PartsTab));
         auto* button = new QPushButton(toQString(kNavTitles[tab]), sidebar.get());
         button->setObjectName("nav");
         button->setCheckable(true);
@@ -648,9 +823,11 @@ QWidget* MainWindow::buildMasterCalendar(QWidget* parent) {
         "Голубой — запланирована работа; красный — государственный праздник; серый — выходной или перенос; "
         "зелёный — рабочая суббота по переносу. "
         "Норма одного мастера — 8 часов в рабочий день. Заказы распределяются по ближайшему дедлайну, "
-        "а при равном сроке выше ставятся уже начатые ремонты. Срок заказа считается в рабочих днях отдельно "
-        "от трудозатрат: одна единица расчётной длительности соответствует 1,25 часа работы. Остаток оценивается "
-        "ориентировочно: «Принят» — 100%, «На диагностике» — 70%, «В работе» — 35%. Праздники отмечены "
+        "а при равном сроке выше ставятся уже начатые ремонты. Срок заказа рассчитывается в рабочих днях "
+        "по длительности услуг, а трудозатраты задаются отдельно в часах для каждой услуги и суммируются в заказе. "
+        "Значения по умолчанию берутся из каталога, их можно изменить при добавлении заказа или услуги. Остаток "
+        "трудозатрат ориентировочно зависит от статуса: «Принят» — 100%, «На диагностике» — 70%, "
+        "«В работе» — 35%. Праздники отмечены "
         "по календарю Беларуси.", rightPanel);
     legend->setWordWrap(true);
     rightLayout->addWidget(legend);
@@ -672,189 +849,28 @@ QWidget* MainWindow::buildMasterCalendar(QWidget* parent) {
 }
 
 void MainWindow::refreshMasterCalendar() {
-    if (!ui.masterCalendar || !ui.masterWorkloadTable) return;
+    if (!ui.masterCalendar || !ui.masterWorkloadTable || !ui.masterCalendarCaption) return;
 
     const QDate today = QDate::fromString(QString::fromStdString(dates::today()), Qt::ISODate);
     const QDate selectedDate = ui.masterCalendar->selectedDate();
-    const std::string selectedIso = selectedDate.toString(Qt::ISODate).toStdString();
-    const QString holiday = QString::fromStdString(dates::nonWorkingDayName(selectedIso));
+    const QString selectedIso = selectedDate.toString(Qt::ISODate);
+    const QString holiday = QString::fromStdString(dates::nonWorkingDayName(selectedIso.toStdString()));
+    const CalendarSchedule schedule = makeCalendarSchedule(buildCalendarTasks(workshop->orders, today), today);
+    const QDate completionDate = planCompletionDate(schedule);
+    const QString completionLabel = completionDate.isValid()
+        ? QLocale(QLocale::Russian).toString(completionDate, "d MMMM yyyy")
+        : QStringLiteral("нет активных заказов с назначенным мастером");
     ui.masterCalendarCaption->setText(
         "План загрузки на " + QLocale(QLocale::Russian).toString(selectedDate, "d MMMM yyyy") +
         " · норма: " + QString::number(kMasterDailyCapacityHours, 'f', 0) + " ч на мастера в рабочий день" +
-        (holiday.isEmpty() ? QString{} : " · " + holiday));
-
-    std::vector<CalendarTask> tasks;
-    tasks.reserve(static_cast<std::size_t>(workshop->orders.size()));
-    for (const Order& order : workshop->orders) {
-        if (!order.getMaster() || order.getStatus() >= OrderStatus::Ready) continue;
-        const int durationUnits = std::max(1, order.deadlineDays());
-        double remainingShare = 1.0;
-        switch (order.getStatus()) {
-        case OrderStatus::Accepted:    remainingShare = 1.0; break;
-        case OrderStatus::Diagnostics: remainingShare = 0.70; break;
-        case OrderStatus::InProgress:  remainingShare = 0.35; break;
-        case OrderStatus::Ready:
-        case OrderStatus::Issued:      continue;
-        }
-        const double estimatedHours = std::max(0.5,
-            static_cast<double>(durationUnits) * kHoursPerDurationUnit * remainingShare);
-        QDate accepted = QDate::fromString(QString::fromStdString(order.getAcceptDate()), Qt::ISODate);
-        QDate due = QDate::fromString(QString::fromStdString(order.plannedDate()), Qt::ISODate);
-        if (!accepted.isValid()) accepted = today;
-        if (!due.isValid()) due = QDate(9999, 12, 31);
-        tasks.push_back({ &order, order.getMaster()->getId(), due, accepted, estimatedHours,
-            static_cast<int>(order.getStatus()) });
-    }
-    const CalendarSchedule schedule = makeCalendarSchedule(std::move(tasks), today);
-    QDate planCompletionDate;
-    for (const auto& [orderId, completionDate] : schedule.projectedCompletion) {
-        static_cast<void>(orderId);
-        if (!planCompletionDate.isValid() || completionDate > planCompletionDate)
-            planCompletionDate = completionDate;
-    }
-    const QString completionLabel = planCompletionDate.isValid()
-        ? QLocale(QLocale::Russian).toString(planCompletionDate, "d MMMM yyyy")
-        : QStringLiteral("нет активных заказов с назначенным мастером");
-    ui.masterCalendarCaption->setText(ui.masterCalendarCaption->text() +
+        (holiday.isEmpty() ? QString{} : " · " + holiday) +
         "\nПрогноз завершения всех назначенных заказов: " + completionLabel);
 
-    const int year = ui.masterCalendar->yearShown();
-    const int month = ui.masterCalendar->monthShown();
-    const QDate firstDay(year, month, 1);
+    const QDate firstDay(ui.masterCalendar->yearShown(), ui.masterCalendar->monthShown(), 1);
     const QDate lastDay = firstDay.addMonths(1).addDays(-1);
-
-    const QColor weekendBackground = session.darkTheme ? QColor("#292f39") : QColor("#e9edf2");
-    const QColor weekendText = session.darkTheme ? QColor("#aab2bd") : QColor("#687384");
-    const QColor holidayBackground = session.darkTheme ? QColor("#55343d") : QColor("#ffe5e8");
-    const QColor holidayText = session.darkTheme ? QColor("#ffabb5") : QColor("#a3293a");
-    const QColor transferBackground = session.darkTheme ? QColor("#244d38") : QColor("#e0f2e6");
-    const QColor transferText = session.darkTheme ? QColor("#9bd5ad") : QColor("#287744");
-    const QColor busyBackground = session.darkTheme ? QColor("#176b9b") : QColor("#1686c4");
-    const QColor lateBackground = session.darkTheme ? QColor("#843d38") : QColor("#c94d43");
-    const QColor busyForeground("#ffffff");
-    QHash<QDate, MonthOnlyCalendar::DayStyle> dayStyles;
-
-    for (QDate date = firstDay; date <= lastDay; date = date.addDays(1)) {
-        const std::string isoDate = date.toString(Qt::ISODate).toStdString();
-        int orderCount = 0;
-        int masterCount = 0;
-        double totalHours = 0.0;
-        bool lateProjection = false;
-        for (const auto& masterPlan : schedule.byMaster) {
-            const auto dayIt = masterPlan.second.find(date);
-            if (dayIt == masterPlan.second.end()) continue;
-            ++masterCount;
-            totalHours += dayIt->second.hours;
-            orderCount += static_cast<int>(dayIt->second.segments.size());
-            for (const CalendarOrderSegment& segment : dayIt->second.segments) {
-                const auto completion = schedule.projectedCompletion.find(segment.order->getId());
-                const QDate due = QDate::fromString(QString::fromStdString(segment.order->plannedDate()), Qt::ISODate);
-                if (completion != schedule.projectedCompletion.end() && due.isValid() && completion->second > due)
-                    lateProjection = true;
-            }
-        }
-
-        const QString holidayName = QString::fromStdString(dates::holidayName(isoDate));
-        const QString nonWorkingName = QString::fromStdString(dates::nonWorkingDayName(isoDate));
-        const QString transferName = QString::fromStdString(dates::workingDayTransferName(isoDate));
-        const bool nonWorkingDay = !dates::isWorkingDay(isoDate);
-
-        MonthOnlyCalendar::DayStyle style;
-        if (!holidayName.isEmpty()) {
-            style.background = holidayBackground;
-            style.foreground = holidayText;
-            style.emphasized = true;
-            style.tooltip = holidayName;
-        } else if (nonWorkingDay) {
-            style.background = weekendBackground;
-            style.foreground = weekendText;
-            style.tooltip = nonWorkingName.isEmpty() ? QStringLiteral("Выходной день") : nonWorkingName;
-        } else if (!transferName.isEmpty()) {
-            style.background = transferBackground;
-            style.foreground = transferText;
-            style.emphasized = true;
-            style.tooltip = transferName;
-        }
-        if (orderCount > 0) {
-            style.background = lateProjection ? lateBackground : busyBackground;
-            style.foreground = busyForeground;
-            style.emphasized = true;
-            style.tooltip = QString("Запланировано: %1 ч суммарно · занято мастеров: %2 · заказов: %3%4")
-                .arg(totalHours, 0, 'f', 1).arg(masterCount).arg(orderCount)
-                .arg(lateProjection ? QStringLiteral(" · есть перенос за плановый дедлайн") : QString{});
-        }
-        dayStyles.insert(date, style);
-        QTextCharFormat tooltipFormat;
-        if (!style.tooltip.isEmpty()) tooltipFormat.setToolTip(style.tooltip);
-        ui.masterCalendar->setDateTextFormat(date, tooltipFormat);
-    }
-    ui.masterCalendar->setDayStyles(std::move(dayStyles), session.darkTheme);
-
-    ui.masterWorkloadTable->setRowCount(static_cast<int>(workshop->masters.size()));
-    int row = 0;
-    for (const Master& master : workshop->masters) {
-        const auto masterIt = schedule.byMaster.find(master.getId());
-        const MasterDayLoad* dayLoad = nullptr;
-        if (masterIt != schedule.byMaster.end()) {
-            const auto dayIt = masterIt->second.find(selectedDate);
-            if (dayIt != masterIt->second.end()) dayLoad = &dayIt->second;
-        }
-
-        const QString name = QString::fromStdString(master.getLastName() + " " + master.getFirstName());
-        auto* nameItem = new QTableWidgetItem(name);
-        const int count = dayLoad ? static_cast<int>(dayLoad->segments.size()) : 0;
-        auto* hoursItem = new QTableWidgetItem(dayLoad
-            ? QString("%1 / %2 ч").arg(dayLoad->hours, 0, 'f', 1).arg(kMasterDailyCapacityHours, 0, 'f', 0)
-            : QString("0 / %1 ч").arg(kMasterDailyCapacityHours, 0, 'f', 0));
-        hoursItem->setTextAlignment(Qt::AlignCenter);
-        auto* countItem = new QTableWidgetItem(QString::number(count));
-        countItem->setTextAlignment(Qt::AlignCenter);
-
-        QStringList orderLines;
-        if (dayLoad) {
-            for (const CalendarOrderSegment& segment : dayLoad->segments) {
-                const Order* order = segment.order;
-                const QString watch = order->getWatch()
-                    ? QString::fromStdString(order->getWatch()->getBrand() + " " + order->getWatch()->getModel())
-                    : QString("часы не указаны");
-                const QDate due = QDate::fromString(QString::fromStdString(order->plannedDate()), Qt::ISODate);
-                const auto projected = schedule.projectedCompletion.find(order->getId());
-                const bool late = projected != schedule.projectedCompletion.end() && due.isValid() && projected->second > due;
-                const qint64 delayDays = late ? due.daysTo(projected->second) : 0;
-                const QString deadlineText = due.isValid()
-                    ? QLocale(QLocale::Russian).toString(due, "d MMMM yyyy")
-                    : QStringLiteral("не определён");
-                const QString forecastText = projected != schedule.projectedCompletion.end()
-                    ? QLocale(QLocale::Russian).toString(projected->second, "d MMMM yyyy")
-                    : QStringLiteral("не рассчитан");
-                const QString finishNote = late
-                    ? QStringLiteral(" · задержка относительно срока: %1 календ. дн.").arg(delayDays)
-                    : QString{};
-                orderLines << QString("№%1 · %2 · на день: %3 ч · осталось по оценке: %4 ч · срок: %5 · прогноз завершения: %6 · статус: %7%8")
-                    .arg(order->getId()).arg(watch).arg(segment.hours, 0, 'f', 1)
-                    .arg(segment.remainingHours, 0, 'f', 1).arg(deadlineText).arg(forecastText)
-                    .arg(QString::fromStdString(statusToString(order->getStatus())))
-                    .arg(finishNote);
-            }
-        }
-        QString orderDetails;
-        if (!orderLines.isEmpty()) orderDetails = orderLines.join("\n");
-        else if (!holiday.isEmpty()) orderDetails = QStringLiteral("Нерабочий день: ") + holiday;
-        else if (!dates::isWorkingDay(selectedIso))
-            orderDetails = "Выходной день";
-        else if (!dates::workingDayTransferName(selectedIso).empty())
-            orderDetails = QString::fromStdString(dates::workingDayTransferName(selectedIso));
-        else orderDetails = "Свободен";
-
-        auto* ordersItem = new QTableWidgetItem(orderDetails);
-        ordersItem->setToolTip(orderDetails);
-        ordersItem->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        ui.masterWorkloadTable->setItem(row, 0, nameItem);
-        ui.masterWorkloadTable->setItem(row, 1, hoursItem);
-        ui.masterWorkloadTable->setItem(row, 2, countItem);
-        ui.masterWorkloadTable->setItem(row, 3, ordersItem);
-        ++row;
-    }
+    ui.masterCalendar->setDayStyles(
+        buildCalendarDayStyles(schedule, firstDay, lastDay, session.darkTheme), session.darkTheme);
+    populateMasterWorkloadTable(*ui.masterWorkloadTable, workshop->masters, schedule, selectedDate);
 }
 void MainWindow::closeEvent(QCloseEvent* event) {
     if (session.role != Role::Guest)

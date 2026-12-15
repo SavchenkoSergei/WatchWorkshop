@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <charconv>
+#include <format>
 #include <string_view>
 #include <iomanip>
 #include <istream>
@@ -25,8 +26,35 @@ namespace {
         return templates;
     }
 
+    double legacyLaborHours(const std::string& mechanism, const std::string& name) {
+        if (mechanism == "кварцевый") {
+            if (name == "Диагностика") return 0.50;
+            if (name == "Замена элемента питания" || name == "Замена ремешка или браслета") return 0.25;
+            if (name == "Замена стекла") return 1.25;
+            if (name == "Проверка и восстановление водозащиты") return 1.00;
+            if (name == "Замена кварцевого механизма") return 1.50;
+        } else if (mechanism == "механический") {
+            if (name == "Диагностика") return 0.75;
+            if (name == "Чистка и смазка механизма") return 4.00;
+            if (name == "Регулировка хода") return 1.00;
+            if (name == "Замена заводной головки и штока") return 1.50;
+            if (name == "Замена заводной пружины") return 2.50;
+            if (name == "Замена стекла") return 1.50;
+            if (name == "Реставрация механизма") return 8.00;
+        } else if (mechanism == "хронограф") {
+            if (name == "Диагностика") return 1.00;
+            if (name == "Чистка и смазка хронографа") return 6.00;
+            if (name == "Настройка хронографа") return 2.00;
+            if (name == "Замена толкателей и кнопок") return 1.50;
+            if (name == "Ремонт календаря и фазы луны") return 3.00;
+            if (name == "Замена стекла") return 2.00;
+        }
+        return 1.00;
+    }
+
     bool validServiceTemplate(const ServiceTemplate& item) {
-        if (item.name.empty() || item.name.size() > 80 || item.basePrice < 0 || !std::isfinite(item.basePrice))
+        if (item.name.empty() || item.name.size() > 80 || item.basePrice < 0 || !std::isfinite(item.basePrice) ||
+            !std::isfinite(item.estimatedLaborHours) || item.estimatedLaborHours < 0.25 || item.estimatedLaborHours > 80.0)
             return false;
         if (std::ranges::find(Watch::mechanismTypes(), item.mechanism) == Watch::mechanismTypes().end())
             return false;
@@ -53,11 +81,11 @@ std::vector<const ServiceTemplate*> ServiceCatalog::forMechanism(std::string_vie
 
 void ServiceCatalog::writeAll(std::ostream& out) {
     const auto& templates = all();
-    out << "SERVICES_V2 " << templates.size() << '\n';
+    out << "SERVICES_V3 " << templates.size() << '\n';
     for (const ServiceTemplate& item : templates) {
         out << std::quoted(item.name) << ' ' << std::quoted(item.mechanism) << ' '
-            << std::setprecision(10) << item.basePrice << ' ' << std::to_underlying(item.extra) << ' '
-            << (item.standard ? 1 : 0) << '\n';
+            << std::format("{:.10g}", item.basePrice) << ' ' << std::to_underlying(item.extra) << ' '
+            << (item.standard ? 1 : 0) << ' ' << std::format("{:.10g}", item.estimatedLaborHours) << '\n';
     }
 }
 
@@ -65,7 +93,8 @@ bool ServiceCatalog::readAll(std::istream& in) {
     std::string header;
     if (!(in >> header)) throw FileCorruptedException("service catalog");
 
-    const bool version2 = header == "SERVICES_V2";
+    const bool version3 = header == "SERVICES_V3";
+    const bool version2 = header == "SERVICES_V2" || version3;
     std::size_t count = 0;
     if (version2) {
         if (!(in >> count)) throw FileCorruptedException("service catalog");
@@ -86,6 +115,9 @@ bool ServiceCatalog::readAll(std::istream& in) {
             throw FileCorruptedException("service catalog");
         if (version2 && (!(in >> standard) || (standard != 0 && standard != 1)))
             throw FileCorruptedException("service catalog");
+        if (version3 && !(in >> item.estimatedLaborHours))
+            throw FileCorruptedException("service catalog");
+        if (!version3) item.estimatedLaborHours = legacyLaborHours(item.mechanism, item.name);
         if (extra < 0 || extra > 2) throw FileCorruptedException("service catalog");
         item.extra = static_cast<ServiceExtra>(extra);
         item.standard = standard == 1;
@@ -121,11 +153,12 @@ BrandInfo ServiceCatalog::brandInfo(std::string_view brand) {
 }
 
 std::shared_ptr<Service> ServiceCatalog::create(const ServiceTemplate& t, int complexity,
-    int extraValue, double brandFactor) {
+    int extraValue, double brandFactor, double estimatedLaborHours) {
     double base = std::round(t.basePrice * brandFactor * 100.0) / 100.0;
     std::string name = t.name;
     int level = 0;
     int functions = 0;
+    const double laborHours = estimatedLaborHours > 0.0 ? estimatedLaborHours : t.estimatedLaborHours;
     switch (t.extra) {
         using enum ServiceExtra;
     case None: break;
@@ -133,7 +166,7 @@ std::shared_ptr<Service> ServiceCatalog::create(const ServiceTemplate& t, int co
     case Complications: functions = extraValue; break;
     }
 
-    if (t.mechanism == "кварцевый") return std::make_shared<QuartzRepairService>(name, base, complexity);
-    if (t.mechanism == "механический") return std::make_shared<MechanicalRepairService>(name, base, complexity, level);
-    return std::make_shared<ChronographRepairService>(name, base, complexity, functions);
+    if (t.mechanism == "кварцевый") return std::make_shared<QuartzRepairService>(name, base, complexity, laborHours);
+    if (t.mechanism == "механический") return std::make_shared<MechanicalRepairService>(name, base, complexity, level, laborHours);
+    return std::make_shared<ChronographRepairService>(name, base, complexity, functions, laborHours);
 }

@@ -27,6 +27,12 @@ OrderDialog::OrderDialog(const Choices& clients, const Choices& watches, const C
     disassemblySpin->setRange(1, 3);
     complicationSpin = new QSpinBox(this);
     complicationSpin->setRange(1, 10);
+    laborHoursSpin = new QDoubleSpinBox(this);
+    laborHoursSpin->setRange(0.25, 80.0);
+    laborHoursSpin->setDecimals(2);
+    laborHoursSpin->setSingleStep(0.25);
+    laborHoursSpin->setSuffix(" ч");
+    laborHoursSpin->setToolTip("Оценка фактического времени работы мастера. Не вычисляется из срока в рабочих днях.");
     previewLabel = new QLabel(this);
     previewLabel->setStyleSheet("font-weight: bold;");
 
@@ -47,7 +53,8 @@ OrderDialog::OrderDialog(const Choices& clients, const Choices& watches, const C
     form->addRow("Сложность (1–5):", complexitySpin);
     form->addRow("Уровень разборки (1–3):", disassemblySpin);
     form->addRow("Доп. функции (календарь, фаза луны и т. п.):", complicationSpin);
-    form->addRow("Стоимость услуги и срок:", previewLabel);
+    form->addRow("Оценка работы мастера:", laborHoursSpin);
+    form->addRow("Цена, срок и трудозатраты:", previewLabel);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     form->addRow(buttons);
@@ -59,6 +66,7 @@ OrderDialog::OrderDialog(const Choices& clients, const Choices& watches, const C
     connect(complexitySpin, qOverload<int>(&QSpinBox::valueChanged), this, [this] { updatePreview(); });
     connect(disassemblySpin, qOverload<int>(&QSpinBox::valueChanged), this, [this] { updatePreview(); });
     connect(complicationSpin, qOverload<int>(&QSpinBox::valueChanged), this, [this] { updatePreview(); });
+    connect(laborHoursSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this] { updatePreview(); });
 
     if (!serviceOnly) {
         connect(clientBox, qOverload<int>(&QComboBox::currentIndexChanged), this,
@@ -118,6 +126,7 @@ void OrderDialog::refillServices() {
 
 void OrderDialog::updateServiceFields() {
     const ServiceTemplate* t = currentTemplate();
+    if (t) laborHoursSpin->setValue(t->estimatedLaborHours);
     ServiceExtra extra = t ? t->extra : ServiceExtra::None;
     auto show = [this](QWidget* field, bool visible) {
         form->labelForField(field)->setVisible(visible);
@@ -137,9 +146,10 @@ void OrderDialog::updateServiceFields() {
 void OrderDialog::updatePreview() {
     try {
         std::shared_ptr<Service> s = getService();
-        previewLabel->setText(QString("%1 BYN, срок %2 раб. дн.")
+        previewLabel->setText(QString("%1 BYN · срок %2 раб. дн. · работа %3 ч")
             .arg(s->calculateCost(), 0, 'f', 2)
-            .arg(s->calculateDuration()));
+            .arg(s->calculateDuration())
+            .arg(s->getEstimatedLaborHours(), 0, 'f', 2));
     }
     catch (const WorkshopException& e) {
         previewLabel->setText(QString::fromUtf8(e.what()));
@@ -185,5 +195,6 @@ std::shared_ptr<Service> OrderDialog::getService() const {
     case Complications: extraValue = complicationSpin->value(); break;
     case None:          break;
     }
-    return ServiceCatalog::create(*t, complexitySpin->value(), extraValue, brand.factor);
+    return ServiceCatalog::create(*t, complexitySpin->value(), extraValue, brand.factor,
+        laborHoursSpin->value());
 }

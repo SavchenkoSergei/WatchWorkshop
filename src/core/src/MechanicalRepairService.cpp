@@ -4,8 +4,9 @@
 
 #include "Exceptions.h"
 
-MechanicalRepairService::MechanicalRepairService(std::string name, double baseCost, int complexity, int disassemblyLevel)
-    : Service(std::move(name), baseCost, complexity), disassemblyLevel(disassemblyLevel) {
+MechanicalRepairService::MechanicalRepairService(std::string name, double baseCost, int complexity, int disassemblyLevel,
+    double estimatedLaborHours)
+    : Service(std::move(name), baseCost, complexity, estimatedLaborHours), disassemblyLevel(disassemblyLevel) {
     if (disassemblyLevel < 0 || disassemblyLevel > 3) throw InvalidInputException("disassemblyLevel");
 }
 
@@ -17,5 +18,5 @@ int MechanicalRepairService::calculateDuration() const { return getComplexity() 
 
 void MechanicalRepairService::write(std::ostream& os) const {
     writeCommon(os, "mechanical");
-    os << disassemblyLevel << ' ';
+    os << disassemblyLevel << ' ' << getEstimatedLaborHours() << ' ';
 }

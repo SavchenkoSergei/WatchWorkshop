@@ -16,6 +16,7 @@ struct ServiceTemplate {
     double basePrice = 0;
     ServiceExtra extra = ServiceExtra::None;
     bool standard = false;
+    double estimatedLaborHours = 1.0;
 };
 
 struct BrandInfo {
@@ -31,7 +32,7 @@ public:
     static std::vector<const ServiceTemplate*> forMechanism(std::string_view mechanismType);
     static BrandInfo brandInfo(std::string_view brand);
     static std::shared_ptr<Service> create(const ServiceTemplate& t, int complexity, int extraValue,
-        double brandFactor);
+        double brandFactor, double estimatedLaborHours = -1.0);
     static void writeAll(std::ostream& out);
     // Returns true when an old custom-only services.txt format was read.
     static bool readAll(std::istream& in);

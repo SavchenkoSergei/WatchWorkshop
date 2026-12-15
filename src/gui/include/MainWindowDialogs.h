@@ -20,10 +20,14 @@ public:
     void updateLogPagination();
 
 private:
+    friend class MainWindow;
+
     QString detailsHtml(int tab, int id) const;
     void createAccountDialog();
     void removeAccountDialog();
     void changePasswordDialog();
+    void applyOrderActionImpl(int mode, int orderId, int value);
+    void addPartToOrderImpl(int orderId);
 
     MainWindow& mainWindow;
 };

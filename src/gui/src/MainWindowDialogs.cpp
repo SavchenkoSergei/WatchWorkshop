@@ -2,7 +2,9 @@
 #include "MainWindow.h"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
+#include <memory>
 #include <ranges>
 #include <utility>
 
@@ -25,6 +27,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QTableView>
 #include <QUrl>
 
@@ -63,30 +66,43 @@ namespace {
 class ServiceCatalogDialog final : public QDialog {
 public:
     explicit ServiceCatalogDialog(QWidget* parent = nullptr)
-        : QDialog(parent), templates_(ServiceCatalog::all()) {
+        : QDialog(parent) {
         setWindowTitle("Каталог типов услуг");
         setMinimumSize(780, 500);
         auto* root = new QVBoxLayout(this);
         auto* hint = new QLabel(
             "Все типы услуг загружаются из data/services.txt. "
-            "Стандартные услуги помечены в файле как стандартные; дополнительные можно добавлять и удалять. "
-            "После сохранения весь каталог записывается обратно в services.txt.", this);
+            "Для каждой услуги задаётся стартовая оценка трудозатрат. Значения в столбце «Работа по умолчанию, ч» "
+            "можно менять двойным щелчком; при оформлении заказа оценку также можно уточнить. "
+            "Стандартные услуги нельзя удалить, дополнительные можно добавлять и удалять.", this);
         hint->setWordWrap(true);
         root->addWidget(hint);
 
         table_ = new QTableWidget(this);
-        table_->setColumnCount(5);
-        table_->setHorizontalHeaderLabels({ "Источник", "Название", "Механизм", "Базовая цена", "Доп. параметры" });
+        table_->setColumnCount(6);
+        table_->setHorizontalHeaderLabels({ "Источник", "Название", "Механизм", "Базовая цена",
+            "Доп. параметры", "Работа по умолчанию, ч" });
         table_->setSelectionBehavior(QAbstractItemView::SelectRows);
         table_->setSelectionMode(QAbstractItemView::SingleSelection);
-        table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        table_->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
+        connect(table_, &QTableWidget::cellChanged, this, [this](int row, int column) {
+            if (column != 5 || row < 0 || row >= static_cast<int>(templates_.size())) return;
+            bool valid = false;
+            const double hours = table_->item(row, column)->text().toDouble(&valid);
+            if (!valid || !std::isfinite(hours) || hours < 0.25 || hours > 80.0) {
+                QMessageBox::warning(this, "Проверка", "Трудозатраты должны быть от 0,25 до 80 часов.");
+                refreshTable();
+                return;
+            }
+            templates_[static_cast<std::size_t>(row)].estimatedLaborHours = hours;
+        });
         table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
         table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-        for (int column = 2; column < 5; ++column)
+        for (int column = 2; column < 6; ++column)
             table_->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
         root->addWidget(table_, 1);
 
-        auto* form = new QFormLayout();
+        auto form = std::make_unique<QFormLayout>();
         name_ = new QLineEdit(this);
         mechanism_ = new QComboBox(this);
         for (const std::string& mechanism : Watch::mechanismTypes())
@@ -94,6 +110,11 @@ public:
         price_ = new QDoubleSpinBox(this);
         price_->setRange(0, 1000000);
         price_->setDecimals(2);
+        laborHours_ = new QDoubleSpinBox(this);
+        laborHours_->setRange(0.25, 80.0);
+        laborHours_->setDecimals(2);
+        laborHours_->setSingleStep(0.25);
+        laborHours_->setSuffix(" ч");
         extra_ = new QComboBox(this);
         updateExtraOptions(mechanism_->currentData().toString());
         connect(mechanism_, &QComboBox::currentTextChanged, this,
@@ -101,16 +122,17 @@ public:
         form->addRow("Название услуги:", name_);
         form->addRow("Тип механизма:", mechanism_);
         form->addRow("Базовая цена, BYN:", price_);
+        form->addRow("Трудозатраты по умолчанию:", laborHours_);
         form->addRow("Дополнительные параметры:", extra_);
-        root->addLayout(form);
+        root->addLayout(form.release());
 
-        auto* row = new QHBoxLayout();
+        auto row = std::make_unique<QHBoxLayout>();
         auto* add = new QPushButton("Добавить услугу", this);
         auto* remove = new QPushButton("Удалить выбранную дополнительную", this);
         row->addWidget(add);
         row->addWidget(remove);
         row->addStretch();
-        root->addLayout(row);
+        root->addLayout(row.release());
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
         root->addWidget(buttons);
         connect(add, &QPushButton::clicked, this, [this] { addTemplate(); });
@@ -124,25 +146,34 @@ public:
 
 private:
     void updateExtraOptions(const QString& mechanism) {
+        using enum ServiceExtra;
         extra_->clear();
-        extra_->addItem("Без дополнительных параметров", static_cast<int>(ServiceExtra::None));
+        extra_->addItem("Без дополнительных параметров", std::to_underlying(None));
         if (mechanism == "механический")
-            extra_->addItem("Уровень разборки", static_cast<int>(ServiceExtra::Disassembly));
+            extra_->addItem("Уровень разборки", std::to_underlying(Disassembly));
         else if (mechanism == "хронограф")
-            extra_->addItem("Количество дополнительных функций", static_cast<int>(ServiceExtra::Complications));
+            extra_->addItem("Количество дополнительных функций", std::to_underlying(Complications));
     }
 
     void refreshTable() {
+        const QSignalBlocker signalBlocker(table_);
         table_->setRowCount(static_cast<int>(templates_.size()));
-        const auto fillRow = [this](int row, const ServiceTemplate& item, const QString& source) {
-            table_->setItem(row, 0, new QTableWidgetItem(source));
-            table_->setItem(row, 1, new QTableWidgetItem(QString::fromStdString(item.name)));
-            table_->setItem(row, 2, new QTableWidgetItem(QString::fromStdString(item.mechanism)));
-            table_->setItem(row, 3, new QTableWidgetItem(QString::number(item.basePrice, 'f', 2)));
+        const auto setReadOnlyItem = [this](int row, int column, const QString& text) {
+            auto* item = new QTableWidgetItem(text);
+            item->setFlags(item->flags() & ~Qt::ItemIsEditable);
+            table_->setItem(row, column, item);
+        };
+        const auto fillRow = [this, &setReadOnlyItem](int row, const ServiceTemplate& item, const QString& source) {
+            setReadOnlyItem(row, 0, source);
+            setReadOnlyItem(row, 1, QString::fromStdString(item.name));
+            setReadOnlyItem(row, 2, QString::fromStdString(item.mechanism));
+            setReadOnlyItem(row, 3, QString::number(item.basePrice, 'f', 2));
+            using enum ServiceExtra;
             QString extra = "Нет";
-            if (item.extra == ServiceExtra::Disassembly) extra = "Разборка";
-            else if (item.extra == ServiceExtra::Complications) extra = "Доп. функции";
-            table_->setItem(row, 4, new QTableWidgetItem(extra));
+            if (item.extra == Disassembly) extra = "Разборка";
+            else if (item.extra == Complications) extra = "Доп. функции";
+            setReadOnlyItem(row, 4, extra);
+            table_->setItem(row, 5, new QTableWidgetItem(QString::number(item.estimatedLaborHours, 'f', 2)));
         };
         for (int row = 0; row < static_cast<int>(templates_.size()); ++row) {
             const ServiceTemplate& item = templates_[static_cast<std::size_t>(row)];
@@ -157,18 +188,18 @@ private:
             QMessageBox::warning(this, "Проверка", "Укажите название услуги (до 80 символов) и тип механизма.");
             return;
         }
-        const auto duplicate = [&name, &mechanism](const ServiceTemplate& item) {
+        if (const bool duplicate = std::ranges::any_of(templates_, [&name, &mechanism](const ServiceTemplate& item) {
             return item.mechanism == mechanism.toStdString() &&
                 QString::fromStdString(item.name).compare(name, Qt::CaseInsensitive) == 0;
-        };
-        if (std::ranges::any_of(templates_, duplicate)) {
+        }); duplicate) {
             QMessageBox::warning(this, "Проверка", "Услуга с таким названием уже есть для этого механизма.");
             return;
         }
-        templates_.push_back({ name.toStdString(), mechanism.toStdString(), price_->value(),
-            static_cast<ServiceExtra>(extra_->currentData().toInt()), false });
+        templates_.emplace_back(ServiceTemplate{ name.toStdString(), mechanism.toStdString(), price_->value(),
+            static_cast<ServiceExtra>(extra_->currentData().toInt()), false, laborHours_->value() });
         name_->clear();
         price_->setValue(0);
+        laborHours_->setValue(1.0);
         refreshTable();
     }
 
@@ -183,13 +214,174 @@ private:
         refreshTable();
     }
 
-    std::vector<ServiceTemplate> templates_;
+    std::vector<ServiceTemplate> templates_ = ServiceCatalog::all();
     QTableWidget* table_ = nullptr;
     QLineEdit* name_ = nullptr;
     QComboBox* mechanism_ = nullptr;
     QDoubleSpinBox* price_ = nullptr;
+    QDoubleSpinBox* laborHours_ = nullptr;
     QComboBox* extra_ = nullptr;
 };
+
+Choices makeClientChoices(const ClientRepo& clients) {
+    Choices result;
+    for (const Client& client : clients)
+        result.push_back(Choice{ client.getId(),
+            QString::fromStdString(client.getLastName() + " " + client.getFirstName()), 0, "", "" });
+    return result;
+}
+
+Choices makeWatchChoices(const WatchRepo& watches, const Workshop& workshop, bool excludeActive) {
+    Choices result;
+    for (const Watch& watch : watches) {
+        if (excludeActive && workshop.activeOrderId(watch.getId()) != 0) continue;
+        result.push_back(Choice{ watch.getId(),
+            QString::fromStdString(watch.getBrand() + " " + watch.getModel() + " (" + watch.getSerialNumber() + ")"),
+            watch.getClientId(), QString::fromStdString(watch.getMechanismType()),
+            QString::fromStdString(watch.getBrand()) });
+    }
+    return result;
+}
+
+Choices makeMasterChoices(const MasterRepo& masters) {
+    Choices result;
+    for (const Master& master : masters)
+        result.push_back(Choice{ master.getId(),
+            QString::fromStdString(master.getLastName() + " " + master.getFirstName()), 0, "", "" });
+    return result;
+}
+
+Choices makePartChoices(const PartRepo& parts) {
+    Choices result;
+    for (const Part& part : parts)
+        result.push_back(Choice{ part.getId(),
+            QString::fromStdString(part.getName()) + " (остаток " + QString::number(part.getQuantity()) + ")",
+            0, "", "" });
+    return result;
+}
+
+Choices makeOrderChoices(const OrderRepo& orders, int masterId, bool filterByMaster) {
+    Choices result;
+    for (const Order& order : orders) {
+        if (order.getStatus() >= OrderStatus::Ready) continue;
+        if (filterByMaster && (!order.getMaster() || order.getMaster()->getId() != masterId)) continue;
+        const QString watchName = order.getWatch()
+            ? QString::fromStdString(order.getWatch()->getBrand() + " " + order.getWatch()->getModel())
+            : QStringLiteral("—");
+        const QString clientName = order.getClient()
+            ? QString::fromStdString(order.getClient()->getLastName()) : QStringLiteral("—");
+        result.push_back(Choice{ order.getId(),
+            "№" + QString::number(order.getId()) + ": " + watchName + ", " + clientName, 0, "", "" });
+    }
+    return result;
+}
+
+Choices makeAccountChoices(const AccountRepo& accounts) {
+    Choices result;
+    for (const Account& account : accounts)
+        result.push_back(Choice{ account.getId(),
+            QString::fromStdString(account.getLogin()) + " (" +
+                QString::fromStdString(roleToString(account.getRole())) + ")", 0, "", "" });
+    return result;
+}
+
+QString watchDetailsHtml(const Watch& watch, const OrderRepo& orders, bool showOwner) {
+    QString html = "<h3>Часы: " +
+        QString::fromStdString(watch.getBrand() + " " + watch.getModel()).toHtmlEscaped() + "</h3><p>";
+    if (showOwner && watch.getClient()) {
+        html += "<b>Владелец:</b> " +
+            QString::fromStdString(watch.getClient()->getLastName() + " " + watch.getClient()->getFirstName())
+                .toHtmlEscaped() + "<br>";
+    }
+    html += "<b>Серийный номер:</b> " + QString::fromStdString(watch.getSerialNumber()).toHtmlEscaped() +
+        "<br><b>Тип механизма:</b> " + QString::fromStdString(watch.getMechanismType()).toHtmlEscaped() +
+        "</p><p><b>Неисправность:</b><br>" +
+        QString::fromStdString(watch.getDefectDescription()).toHtmlEscaped().replace("\n", "<br>") + "</p>";
+
+    html += "<p><b>Детали по истории ремонтов:</b></p>";
+    bool hasInstalledParts = false;
+    for (const Order& order : orders) {
+        if (!order.getWatch() || order.getWatch()->getId() != watch.getId()) continue;
+        for (const Part* part : order.getUsedParts()) {
+            if (!hasInstalledParts) html += "<ul>";
+            hasInstalledParts = true;
+            const QString type = part->isOriginalFor(watch) ? "ОРИГИНАЛ" : "АНАЛОГ";
+            html += "<li>" + QString::fromStdString(part->getName()).toHtmlEscaped() +
+                " — <b>" + type + "</b>, заказ №" + QString::number(order.getId()) + "</li>";
+        }
+    }
+    html += hasInstalledParts ? "</ul>" : "<p>Записей об установленных деталях пока нет.</p>";
+    return html;
+}
+
+QString orderDetailsHtml(const Order& order, bool showClient) {
+    const auto escape = [](const std::string& value) {
+        return QString::fromStdString(value).toHtmlEscaped();
+    };
+    QString html = "<h3>Заказ №" + QString::number(order.getId()) + "</h3><p>";
+    if (showClient && order.getClient())
+        html += "<b>Клиент:</b> " + escape(order.getClient()->getLastName() + " " + order.getClient()->getFirstName()) + "<br>";
+    if (order.getWatch())
+        html += "<b>Часы:</b> " + escape(order.getWatch()->getBrand() + " " + order.getWatch()->getModel() + " (" +
+            order.getWatch()->getSerialNumber() + ", " + order.getWatch()->getMechanismType() + ")") + "<br>";
+    const QString master = order.getMaster()
+        ? escape(order.getMaster()->getLastName() + " " + order.getMaster()->getFirstName())
+        : QStringLiteral("не назначен");
+    html += "<b>Статус:</b> " + escape(statusToString(order.getStatus())) + "<br><b>Мастер:</b> " + master +
+        "<br><b>Принят:</b> " + escape(order.getAcceptDate()) +
+        "<br><b>Плановая дата:</b> " + escape(order.plannedDate()) +
+        "<br><b>Выдан:</b> " + (order.getIssueDate().empty() ? QStringLiteral("—") : escape(order.getIssueDate())) + "</p>";
+    if (order.getWatch())
+        html += "<p><b>Неисправность:</b><br>" +
+            escape(order.getWatch()->getDefectDescription()).replace("\n", "<br>") + "</p>";
+    html += "<p><b>Услуги:</b></p><ul>";
+    for (const auto& service : order.getServices())
+        html += "<li>" + escape(service->getName()) + " — " +
+            QString::number(service->calculateCost(), 'f', 2) + " BYN · срок " +
+            QString::number(service->calculateDuration()) + " раб. дн. · трудозатраты " +
+            QString::number(service->getEstimatedLaborHours(), 'f', 2) + " ч</li>";
+    html += "</ul><p><b>Суммарные трудозатраты:</b> " +
+        QString::number(order.estimatedLaborHours(), 'f', 2) + " ч</p><p><b>Детали:</b></p>";
+    if (order.getUsedParts().empty()) {
+        html += "<p>нет</p>";
+    } else {
+        html += "<ul>";
+        for (const Part* part : order.getUsedParts()) {
+            const QString type = order.getWatch() && part->isOriginalFor(*order.getWatch())
+                ? QStringLiteral("оригинал") : QStringLiteral("аналог");
+            html += "<li>" + escape(part->getName()) + " — " + type + ", " +
+                QString::number(part->getPrice(), 'f', 2) + " BYN</li>";
+        }
+        html += "</ul>";
+    }
+    html += "<p><b>Итого:</b> " + QString::number(order.totalCost(), 'f', 2) + " BYN</p>";
+    return html;
+}
+
+struct PartChoiceGroups {
+    Choices availableOriginals;
+    Choices availableAlternatives;
+    Choices waitingOriginals;
+    Choices waitingAlternatives;
+};
+
+PartChoiceGroups buildPartChoiceGroups(const PartRepo& parts, const Watch& watch) {
+    PartChoiceGroups groups;
+    for (const Part& part : parts) {
+        if (!part.isCompatibleWith(watch)) continue;
+        const bool original = part.isOriginalFor(watch);
+        const QString label = QString::fromStdString(part.getName()) +
+            (original ? " · ОРИГИНАЛ" : " · АНАЛОГ") +
+            " (остаток " + QString::number(part.getQuantity()) + ")";
+        const Choice choice{ part.getId(), label, 0, "", "" };
+        if (part.getQuantity() > 0) {
+            (original ? groups.availableOriginals : groups.availableAlternatives).push_back(choice);
+        } else {
+            (original ? groups.waitingOriginals : groups.waitingAlternatives).push_back(choice);
+        }
+    }
+    return groups;
+}
 }
 
 MainWindowDialogs::MainWindowDialogs(MainWindow& mainWindow)
@@ -246,116 +438,26 @@ bool MainWindow::pick(const QString& title, const Choices& choices, int& id) {
 }
 
 Choices MainWindow::choicesFor(Tab tab, bool filterFlag) const {
-    Choices r;
     switch (tab) {
-    case ClientsTab:
-        for (const Client& c : workshop->clients)
-            r.push_back({ c.getId(), QString::fromStdString(c.getLastName() + " " + c.getFirstName()), 0, "", "" });
-        break;
-    case WatchesTab:
-        for (const Watch& watch : workshop->watches) {
-            if (filterFlag && workshop->activeOrderId(watch.getId()) != 0) continue;
-            r.push_back({ watch.getId(),
-                QString::fromStdString(watch.getBrand() + " " + watch.getModel() + " (" + watch.getSerialNumber() + ")"),
-                watch.getClientId(), QString::fromStdString(watch.getMechanismType()),
-                QString::fromStdString(watch.getBrand()) });
-        }
-        break;
-    case MastersTab:
-        for (const Master& m : workshop->masters)
-            r.push_back({ m.getId(), QString::fromStdString(m.getLastName() + " " + m.getFirstName()), 0, "", "" });
-        break;
-    case PartsTab:
-        for (const Part& p : workshop->parts)
-            r.push_back({ p.getId(),
-                         QString::fromStdString(p.getName()) + " (остаток " + QString::number(p.getQuantity()) + ")",
-                         0, "", "" });
-        break;
-    case OrdersTab:
-        for (const Order& order : workshop->orders) {
-            if (order.getStatus() >= OrderStatus::Ready) continue;
-            if (filterFlag && (!order.getMaster() || order.getMaster()->getId() != session.masterId)) continue;
-            const QString watchName = order.getWatch()
-                ? QString::fromStdString(order.getWatch()->getBrand() + " " + order.getWatch()->getModel())
-                : QString("—");
-            const QString clientName = order.getClient()
-                ? QString::fromStdString(order.getClient()->getLastName()) : QString("—");
-            r.push_back({ order.getId(), "№" + QString::number(order.getId()) + ": " + watchName + ", " + clientName,
-                0, "", "" });
-        }
-        break;
-    case LogTab:
-        for (const Account& a : workshop->accounts)
-            r.push_back({ a.getId(),
-                         QString::fromStdString(a.getLogin()) + " (" + QString::fromStdString(roleToString(a.getRole())) + ")",
-                         0, "", "" });
-        break;
-    case CalendarTab:
-        break;
+    case ClientsTab: return makeClientChoices(workshop->clients);
+    case WatchesTab: return makeWatchChoices(workshop->watches, *workshop, filterFlag);
+    case MastersTab: return makeMasterChoices(workshop->masters);
+    case PartsTab: return makePartChoices(workshop->parts);
+    case OrdersTab: return makeOrderChoices(workshop->orders, session.masterId, filterFlag);
+    case LogTab: return makeAccountChoices(workshop->accounts);
+    case CalendarTab: return {};
     }
-    return r;
+    return {};
 }
 
 QString MainWindowDialogs::detailsHtml(int tabIndex, int id) const {
-    if (const auto tab = static_cast<MainWindow::Tab>(tabIndex); tab == MainWindow::WatchesTab) {
-        const Watch& w = mainWindow.workshop->watches.findById(id);
-        QString html = "<h3>Часы: " + QString::fromStdString(w.getBrand() + " " + w.getModel()).toHtmlEscaped() + "</h3><p>";
-        if (mainWindow.session.role != Role::Guest && w.getClient())
-            html += "<b>Владелец:</b> " +
-            QString::fromStdString(w.getClient()->getLastName() + " " + w.getClient()->getFirstName()).toHtmlEscaped() +
-            "<br>";
-        html += "<b>Серийный номер:</b> " + QString::fromStdString(w.getSerialNumber()).toHtmlEscaped() +
-            "<br><b>Тип механизма:</b> " + QString::fromStdString(w.getMechanismType()).toHtmlEscaped() +
-            "</p><p><b>Неисправность:</b><br>" +
-            QString::fromStdString(w.getDefectDescription()).toHtmlEscaped().replace("\n", "<br>") + "</p>";
-
-        html += "<p><b>Детали по истории ремонтов:</b></p>";
-        bool hasInstalledParts = false;
-        for (const Order& order : mainWindow.workshop->orders) {
-            if (!order.getWatch() || order.getWatch()->getId() != id) continue;
-            for (const Part* part : order.getUsedParts()) {
-                if (!hasInstalledParts) html += "<ul>";
-                hasInstalledParts = true;
-                const QString type = part->isOriginalFor(w) ? "ОРИГИНАЛ" : "АНАЛОГ";
-                html += "<li>" + QString::fromStdString(part->getName()).toHtmlEscaped() +
-                    " — <b>" + type + "</b>, заказ №" + QString::number(order.getId()) + "</li>";
-            }
-        }
-        html += hasInstalledParts ? "</ul>" : "<p>Записей об установленных деталях пока нет.</p>";
-        return html;
+    const auto tab = static_cast<MainWindow::Tab>(tabIndex);
+    if (tab == MainWindow::WatchesTab) {
+        const Watch& watch = mainWindow.workshop->watches.findById(id);
+        return watchDetailsHtml(watch, mainWindow.workshop->orders, mainWindow.session.role != Role::Guest);
     }
-
-    const Order& o = mainWindow.workshop->orders.findById(id);
-    auto esc = [](const std::string& s) { return QString::fromStdString(s).toHtmlEscaped(); };
-    QString html = "<h3>Заказ №" + QString::number(o.getId()) + "</h3><p>";
-    if (mainWindow.session.role != Role::Guest && o.getClient())
-        html += "<b>Клиент:</b> " + esc(o.getClient()->getLastName() + " " + o.getClient()->getFirstName()) + "<br>";
-    if (o.getWatch())
-        html += "<b>Часы:</b> " + esc(o.getWatch()->getBrand() + " " + o.getWatch()->getModel() + " (" +
-            o.getWatch()->getSerialNumber() + ", " + o.getWatch()->getMechanismType() + ")") +
-        "<br>";
-    html += "<b>Статус:</b> " + esc(statusToString(o.getStatus())) + "<br><b>Мастер:</b> " +
-        (o.getMaster() ? esc(o.getMaster()->getLastName() + " " + o.getMaster()->getFirstName()) : QString("не назначен")) +
-        "<br><b>Принят:</b> " + esc(o.getAcceptDate()) + "<br><b>Плановая дата:</b> " + esc(o.plannedDate()) +
-        "<br><b>Выдан:</b> " + (o.getIssueDate().empty() ? QString("—") : esc(o.getIssueDate())) + "</p>";
-    if (o.getWatch())
-        html += "<p><b>Неисправность:</b><br>" + esc(o.getWatch()->getDefectDescription()).replace("\n", "<br>") + "</p>";
-    html += "<p><b>Услуги:</b></p><ul>";
-    for (const auto& s : o.getServices())
-        html += "<li>" + esc(s->getName()) + " — " + QString::number(s->calculateCost(), 'f', 2) + " BYN</li>";
-    html += "</ul><p><b>Детали:</b></p>";
-    if (o.getUsedParts().empty()) html += "<p>нет</p>";
-    else {
-        html += "<ul>";
-        for (const Part* p : o.getUsedParts())
-            html += "<li>" + esc(p->getName()) + " — " +
-                (o.getWatch() && p->isOriginalFor(*o.getWatch())
-                    ? QString("оригинал") : QString("аналог")) + ", " +
-                QString::number(p->getPrice(), 'f', 2) + " BYN</li>";
-        html += "</ul>";
-    }
-    html += "<p><b>Итого:</b> " + QString::number(o.totalCost(), 'f', 2) + " BYN</p>";
-    return html;
+    const Order& order = mainWindow.workshop->orders.findById(id);
+    return orderDetailsHtml(order, mainWindow.session.role != Role::Guest);
 }
 
 void MainWindowDialogs::showDetails(int tabIndex) {
@@ -395,37 +497,8 @@ void MainWindow::createOrderFor(int clientId, int watchId) {
 
 void MainWindow::applyOrderAction(int mode, int orderId, int value) {
     runGuarded(this, [this, mode, orderId, value] {
-        if (mode == 0) {
-            workshop->changeStatus(orderId, static_cast<OrderStatus>(value));
-            refreshTab(OrdersTab);
-        }
-        else if (mode == 1) {
-            workshop->assignMaster(orderId, value);
-            refreshTab(OrdersTab);
-        }
-        else {
-            const PartRequestResult result = workshop->requestPartForOrder(orderId, value);
-            const Part& part = workshop->parts.findById(value);
-            if (result.allocatedToCurrentOrder) {
-                QMessageBox::information(this, "Деталь зарезервирована",
-                    "Деталь «" + QString::fromStdString(part.getName()) +
-                    "» назначена заказу №" + QString::number(orderId) + ".");
-            }
-            else {
-                const QString reason = result.allocatedOrderId != 0
-                    ? "Сейчас деталь закреплена за заказом №" + QString::number(result.allocatedOrderId) + ".\n"
-                    : "Свободного остатка сейчас нет.\n";
-                const QString waitingInfo = result.waitingRequests > 0
-                    ? QString("Заказов в очереди ожидания: %1.\n").arg(result.waitingRequests)
-                    : QString();
-                QMessageBox::information(this, "Запрос поставлен в очередь",
-                    "Деталь «" + QString::fromStdString(part.getName()) + "» поставлена в очередь.\n" +
-                    reason + waitingInfo + "Приоритет определяется ближайшим плановым дедлайном.");
-            }
-            refreshTab(OrdersTab);
-            refreshTab(PartsTab);
-        }
-        });
+        dialogController.applyOrderActionImpl(mode, orderId, value);
+    });
 }
 
 void MainWindow::onAddCurrent() {
@@ -603,7 +676,7 @@ void MainWindowDialogs::removeServiceFromOrder(int orderId) {
     Choices services;
     const auto& list = mainWindow.workshop->orders.findById(orderId).getServices();
     for (std::size_t i = 0; i < list.size(); ++i) {
-        services.push_back({ static_cast<int>(i), QString::fromStdString(list[i]->getName()), 0, "", "" });
+        services.push_back(Choice{ static_cast<int>(i), QString::fromStdString(list[i]->getName()), 0, "", "" });
     }
 
     int index = 0;
@@ -613,62 +686,78 @@ void MainWindowDialogs::removeServiceFromOrder(int orderId) {
     mainWindow.refreshTab(MainWindow::OrdersTab);
 }
 
+void MainWindowDialogs::applyOrderActionImpl(int mode, int orderId, int value) {
+    if (mode == 0) {
+        mainWindow.workshop->changeStatus(orderId, static_cast<OrderStatus>(value));
+        mainWindow.refreshTab(MainWindow::OrdersTab);
+        return;
+    }
+    if (mode == 1) {
+        mainWindow.workshop->assignMaster(orderId, value);
+        mainWindow.refreshTab(MainWindow::OrdersTab);
+        return;
+    }
+
+    const PartRequestResult result = mainWindow.workshop->requestPartForOrder(orderId, value);
+    const Part& part = mainWindow.workshop->parts.findById(value);
+    if (result.allocatedToCurrentOrder) {
+        QMessageBox::information(&mainWindow, "Деталь зарезервирована",
+            "Деталь «" + QString::fromStdString(part.getName()) +
+            "» назначена заказу №" + QString::number(orderId) + ".");
+    } else {
+        const QString reason = result.allocatedOrderId != 0
+            ? "Сейчас деталь закреплена за заказом №" + QString::number(result.allocatedOrderId) + ".\n"
+            : "Свободного остатка сейчас нет.\n";
+        const QString waitingInfo = result.waitingRequests > 0
+            ? QString("Заказов в очереди ожидания: %1.\n").arg(result.waitingRequests)
+            : QString();
+        QMessageBox::information(&mainWindow, "Запрос поставлен в очередь",
+            "Деталь «" + QString::fromStdString(part.getName()) + "» поставлена в очередь.\n" +
+            reason + waitingInfo + "Приоритет определяется ближайшим плановым дедлайном.");
+    }
+    mainWindow.refreshTab(MainWindow::OrdersTab);
+    mainWindow.refreshTab(MainWindow::PartsTab);
+}
+
 void MainWindowDialogs::addPartToOrder(int orderId) {
-    runGuarded(&mainWindow, [this, orderId] {
-        const Order& order = mainWindow.workshop->orders.findById(orderId);
-        const Watch* watch = order.getWatch();
-        if (!watch) throw InvalidInputException("У заказа нет часов");
+    runGuarded(&mainWindow, [this, orderId] { addPartToOrderImpl(orderId); });
+}
 
-        Choices availableOriginals;
-        Choices availableAlternatives;
-        Choices waitingOriginals;
-        Choices waitingAlternatives;
-        for (const Part& part : mainWindow.workshop->parts) {
-            if (!part.isCompatibleWith(*watch)) continue;
-            const bool original = part.isOriginalFor(*watch);
-            const QString label = QString::fromStdString(part.getName()) +
-                (original ? " · ОРИГИНАЛ" : " · АНАЛОГ") +
-                " (остаток " + QString::number(part.getQuantity()) + ")";
-            Choice choice{ part.getId(), label, 0, "", "" };
-            if (part.getQuantity() > 0) {
-                (original ? availableOriginals : availableAlternatives).push_back(choice);
-            } else {
-                (original ? waitingOriginals : waitingAlternatives).push_back(choice);
-            }
-        }
+void MainWindowDialogs::addPartToOrderImpl(int orderId) {
+    const Order& order = mainWindow.workshop->orders.findById(orderId);
+    const Watch* watch = order.getWatch();
+    if (!watch) throw InvalidInputException("У заказа нет часов");
 
-        Choices selectable;
-        QString prompt;
-        int partId = 0;
-        if (!availableOriginals.isEmpty()) {
-            selectable = availableOriginals;
-            prompt = "Найдены оригинальные детали. Аналоги не предлагаются, пока оригинал есть в наличии.";
-        } else if (!availableAlternatives.isEmpty()) {
-            selectable = availableAlternatives;
-            prompt = "Оригинальных деталей нет в наличии. Предлагаются совместимые аналоги.";
-        } else {
-            selectable = waitingOriginals;
-            selectable += waitingAlternatives;
-            if (selectable.isEmpty())
-                throw InvalidInputException("Для этой модели нет зарегистрированных совместимых деталей");
-            const auto answer = QMessageBox::question(&mainWindow, "Детали отсутствуют",
-                "Оригинальных и аналоговых деталей в наличии нет. Поставить заказ в очередь ожидания? "
-                "Приоритет будет определён по ближайшему плановому дедлайну.",
-                QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
-            if (answer != QMessageBox::Yes) return;
-            prompt = "Выберите деталь для постановки в очередь ожидания.";
-        }
+    const PartChoiceGroups groups = buildPartChoiceGroups(mainWindow.workshop->parts, *watch);
+    Choices selectable;
+    QString prompt;
+    if (!groups.availableOriginals.isEmpty()) {
+        selectable = groups.availableOriginals;
+        prompt = "Найдены оригинальные детали. Аналоги не предлагаются, пока оригинал есть в наличии.";
+    } else if (!groups.availableAlternatives.isEmpty()) {
+        selectable = groups.availableAlternatives;
+        prompt = "Оригинальных деталей нет в наличии. Предлагаются совместимые аналоги.";
+    } else {
+        selectable = groups.waitingOriginals;
+        selectable += groups.waitingAlternatives;
+        if (selectable.isEmpty())
+            throw InvalidInputException("Для этой модели нет зарегистрированных совместимых деталей");
+        if (const auto answer = QMessageBox::question(&mainWindow, "Детали отсутствуют",
+            "Оригинальных и аналоговых деталей в наличии нет. Поставить заказ в очередь ожидания? "
+            "Приоритет будет определён по ближайшему плановому дедлайну.",
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes); answer != QMessageBox::Yes) return;
+        prompt = "Выберите деталь для постановки в очередь ожидания.";
+    }
 
-        if (!mainWindow.pick("Подбор детали · " + prompt, selectable, partId)) return;
-
-        const Part& selectedPart = mainWindow.workshop->parts.findById(partId);
-        if (!selectedPart.isOriginalFor(*watch)) {
-            QMessageBox::information(&mainWindow, "Совместимый аналог",
-                "Выбрана деталь «" + QString::fromStdString(selectedPart.getName()) +
-                "». Для этих часов она будет записана в паспорт как аналог.");
-        }
-        mainWindow.applyOrderAction(2, orderId, partId);
-    });
+    int partId = 0;
+    if (!mainWindow.pick("Подбор детали · " + prompt, selectable, partId)) return;
+    if (const Part& selectedPart = mainWindow.workshop->parts.findById(partId);
+        !selectedPart.isOriginalFor(*watch)) {
+        QMessageBox::information(&mainWindow, "Совместимый аналог",
+            "Выбрана деталь «" + QString::fromStdString(selectedPart.getName()) +
+            "». Для этих часов она будет записана в паспорт как аналог.");
+    }
+    mainWindow.applyOrderAction(2, orderId, partId);
 }
 
 void MainWindowDialogs::removePartFromOrder(int orderId) {
@@ -676,7 +765,7 @@ void MainWindowDialogs::removePartFromOrder(int orderId) {
     for (const Part* p : mainWindow.workshop->orders.findById(orderId).getUsedParts()) {
         const bool alreadyAdded = std::ranges::any_of(used, [p](const Choice& c) { return c.id == p->getId(); });
         if (!alreadyAdded) {
-            used.push_back({ p->getId(), QString::fromStdString(p->getName()), 0, "", "" });
+            used.push_back(Choice{ p->getId(), QString::fromStdString(p->getName()), 0, "", "" });
         }
     }
 

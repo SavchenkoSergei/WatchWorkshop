@@ -35,7 +35,7 @@ Part::Part(int id, std::string name, std::string category, int quantity, double 
 }
 
 Part::Part(int id, std::string name, std::string category, int quantity, double price,
-           std::string oemBrand, std::vector<PartFitment> fitments)
+           const std::string& oemBrand, std::vector<PartFitment> fitments)
     : id(id), name(std::move(name)), category(std::move(category)), quantity(quantity), price(price),
       fitments(std::move(fitments)) {
     if (!oemBrand.empty()) {
@@ -46,12 +46,11 @@ Part::Part(int id, std::string name, std::string category, int quantity, double 
 }
 
 Part::Part(int id, std::string name, std::string category, int quantity, double price,
-           std::string compatibleBrand, std::string compatibleModel, bool original)
+           PartFitment compatibleFitment, bool original)
     : id(id), name(std::move(name)), category(std::move(category)), quantity(quantity), price(price) {
-    if (!compatibleBrand.empty() || !compatibleModel.empty()) {
-        const PartFitment fitment{ std::move(compatibleBrand), std::move(compatibleModel) };
-        fitments.push_back(fitment);
-        if (original) originalFor.push_back(fitment);
+    if (!compatibleFitment.brand.empty() || !compatibleFitment.model.empty()) {
+        fitments.push_back(compatibleFitment);
+        if (original) originalFor.push_back(std::move(compatibleFitment));
     }
 }
 

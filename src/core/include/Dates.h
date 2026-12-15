@@ -50,8 +50,8 @@ namespace dates {
         const int c = year % 19;
         const int d = (19 * c + 15) % 30;
         const int e = (2 * a + 4 * b - d + 34) % 7;
-        const unsigned month = static_cast<unsigned>((d + e + 114) / 31);
-        const unsigned day = static_cast<unsigned>((d + e + 114) % 31 + 1);
+        const auto month = static_cast<unsigned>((d + e + 114) / 31);
+        const auto day = static_cast<unsigned>((d + e + 114) % 31 + 1);
         const Day julianDate{ std::chrono::year{year} / std::chrono::month{month} / std::chrono::day{day} };
         const int gregorianOffset = year / 100 - year / 400 - 2;
         return julianDate + std::chrono::days{ gregorianOffset };
@@ -66,8 +66,8 @@ namespace dates {
 
     inline std::string holidayName(Day date) {
         const std::chrono::year_month_day ymd{ date };
-        const unsigned month = static_cast<unsigned>(ymd.month());
-        const unsigned day = static_cast<unsigned>(ymd.day());
+        const auto month = static_cast<unsigned>(ymd.month());
+        const auto day = static_cast<unsigned>(ymd.day());
         if (month == 1 && day == 1) return "Новый год";
         if (month == 1 && day == 2) return "Новый год";
         if (month == 1 && day == 7) return "Православное Рождество";
@@ -77,8 +77,8 @@ namespace dates {
         if (month == 7 && day == 3) return "День Независимости Беларуси";
         if (month == 11 && day == 7) return "День Октябрьской революции";
         if (month == 12 && day == 25) return "Католическое Рождество";
-        const int year = static_cast<int>(ymd.year());
-        if (date == orthodoxEaster(year) + std::chrono::days{ 9 }) return "Радуница";
+        if (const auto year = static_cast<int>(ymd.year());
+            date == orthodoxEaster(year) + std::chrono::days{ 9 }) return "Радуница";
         return {};
     }
 

@@ -1,4 +1,5 @@
 #pragma once
+#include <charconv>
 #include <cstddef>
 #include <iomanip>
 #include <iostream>
@@ -55,6 +56,7 @@ public:
     static constexpr int complexThreshold = 4;
 
     double totalCost() const;
+    double estimatedLaborHours() const;
     int deadlineDays() const;
     std::string plannedDate() const;
     int daysLeft(const std::string& today) const;
@@ -64,7 +66,7 @@ public:
     bool operator==(const Order& other) const { return id == other.id; }
 
     friend std::ostream& operator<<(std::ostream& os, const Order& o) {
-        os << o.id << ' ' << (o.client ? o.client->getId() : o.links.clientId) << ' '
+        os << "ORDER_V2 " << o.id << ' ' << (o.client ? o.client->getId() : o.links.clientId) << ' '
             << (o.watch ? o.watch->getId() : o.links.watchId) << ' '
             << (o.master ? o.master->getId() : 0) << ' ' << std::quoted(o.acceptDate) << ' '
             << std::quoted(o.issueDate) << ' ' << std::to_underlying(o.status) << ' ' << o.services.size() << ' ';
@@ -75,9 +77,22 @@ public:
     }
 
     friend std::istream& operator>>(std::istream& is, Order& o) {
+        std::string firstToken;
+        if (!(is >> firstToken)) return is;
+        const bool version2 = firstToken == "ORDER_V2";
+        if (version2) {
+            if (!(is >> o.id)) return is;
+        } else {
+            const auto [end, error] = std::from_chars(firstToken.data(),
+                firstToken.data() + firstToken.size(), o.id);
+            if (error != std::errc{} || end != firstToken.data() + firstToken.size()) {
+                is.setstate(std::ios::failbit);
+                return is;
+            }
+        }
         int st = 0;
         std::size_t n = 0;
-        if (!(is >> o.id >> o.links.clientId >> o.links.watchId >> o.links.masterId
+        if (!(is >> o.links.clientId >> o.links.watchId >> o.links.masterId
             >> std::quoted(o.acceptDate) >> std::quoted(o.issueDate) >> st >> n)) return is;
         if (st < 0 || st > std::to_underlying(OrderStatus::Issued)) {
             is.setstate(std::ios::failbit);
@@ -90,7 +105,7 @@ public:
         o.status = static_cast<OrderStatus>(st);
         o.services.clear();
         for (std::size_t i = 0; i < n; ++i) {
-            auto s = Service::read(is);
+            auto s = Service::read(is, version2);
             if (!s) {
                 is.setstate(std::ios::failbit);
                 return is;

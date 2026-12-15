@@ -81,103 +81,116 @@ void FileStorage::saveAll(const Workshop& w) const {
     }
 }
 
-void FileStorage::loadAll(Workshop& w) const {
-    w.clients.clear();
-    w.watches.clear();
-    w.masters.clear();
-    w.parts.clear();
-    w.orders.clear();
-    w.accounts.clear();
-    w.actionLog.clear();
-    w.partRequests.clear();
-    w.notifications.clear();
+void FileStorage::clearWorkshop(Workshop& workshop) const {
+    workshop.clients.clear();
+    workshop.watches.clear();
+    workshop.masters.clear();
+    workshop.parts.clear();
+    workshop.orders.clear();
+    workshop.accounts.clear();
+    workshop.actionLog.clear();
+    workshop.partRequests.clear();
+    workshop.notifications.clear();
+}
 
+void FileStorage::loadServiceCatalog() const {
+    std::ifstream input(path(servicesFile));
+    if (!input) {
+        ServiceCatalog::setAllTemplates({});
+        return;
+    }
+
+    const bool legacyFormat = ServiceCatalog::readAll(input);
+    if (!legacyFormat) return;
+
+    input.close();
+    const std::vector<ServiceTemplate> legacyAdditional = ServiceCatalog::all();
+    std::ifstream defaults(path(defaultServicesFile));
+    if (!defaults) {
+        ServiceCatalog::setAllTemplates(legacyAdditional);
+        return;
+    }
+
+    ServiceCatalog::readAll(defaults);
+    std::vector<ServiceTemplate> merged = ServiceCatalog::all();
+    for (const ServiceTemplate& item : legacyAdditional)
+        merged.emplace_back(item);
+    ServiceCatalog::setAllTemplates(std::move(merged));
+
+    std::ofstream migrated(path(servicesFile), std::ios::trunc);
+    if (!migrated) throw FileCorruptedException(servicesFile);
+    ServiceCatalog::writeAll(migrated);
+    if (!migrated) throw FileCorruptedException(servicesFile);
+}
+
+void FileStorage::loadPartRequests(Workshop& workshop) const {
+    std::ifstream input(path(partRequestsFile));
+    if (!input) return;
+
+    std::size_t count = 0;
+    if (!(input >> count) || count > 100000)
+        throw FileCorruptedException(partRequestsFile);
+
+    for (std::size_t index = 0; index < count; ++index) {
+        PartRequest request;
+        if (!(input >> request.orderId >> request.partId))
+            throw FileCorruptedException(partRequestsFile);
+
+        const bool orderExists = workshop.orders.findIf([orderId = request.orderId](const Order& order) {
+            return order.getId() == orderId;
+        }) != workshop.orders.end();
+        const bool partExists = workshop.parts.findIf([partId = request.partId](const Part& part) {
+            return part.getId() == partId;
+        }) != workshop.parts.end();
+        if (orderExists && partExists) workshop.partRequests.emplace_back(request);
+    }
+}
+
+void FileStorage::loadNotifications(Workshop& workshop) const {
+    std::ifstream input(path(notificationsFile));
+    if (!input) return;
+
+    std::size_t count = 0;
+    if (!(input >> count) || count > 100000)
+        throw FileCorruptedException(notificationsFile);
+
+    for (std::size_t index = 0; index < count; ++index) {
+        MasterNotification notification;
+        if (!(input >> notification.masterId >> std::quoted(notification.message)))
+            throw FileCorruptedException(notificationsFile);
+        workshop.notifications.emplace_back(std::move(notification));
+    }
+}
+
+void FileStorage::loadAll(Workshop& w) const {
+    clearWorkshop(w);
     std::string current;
     try {
-        current = clientsFile;  load(w.clients, clientsFile);
-        current = mastersFile;  load(w.masters, mastersFile);
-        current = partsFile;    load(w.parts, partsFile);
-        current = accountsFile; load(w.accounts, accountsFile);
-        current = logFile;      load(w.actionLog, logFile);
+        current = clientsFile;
+        load(w.clients, clientsFile);
+        current = mastersFile;
+        load(w.masters, mastersFile);
+        current = partsFile;
+        load(w.parts, partsFile);
+        current = accountsFile;
+        load(w.accounts, accountsFile);
+        current = logFile;
+        load(w.actionLog, logFile);
         current = servicesFile;
-        {
-            std::ifstream in(path(servicesFile));
-            if (in) {
-                const bool legacyFormat = ServiceCatalog::readAll(in);
-                if (legacyFormat) {
-                    in.close();
-                    // Migrate the previous custom-only file while restoring the standard
-                    // entries from the ordinary data/services_defaults.txt migration file.
-                    const std::vector<ServiceTemplate> legacyAdditional = ServiceCatalog::all();
-                    std::ifstream defaults(path(defaultServicesFile));
-                    if (defaults) {
-                        ServiceCatalog::readAll(defaults);
-                        std::vector<ServiceTemplate> merged = ServiceCatalog::all();
-                        for (const ServiceTemplate& item : legacyAdditional)
-                            merged.push_back(item);
-                        ServiceCatalog::setAllTemplates(std::move(merged));
-                        std::ofstream migrated(path(servicesFile), std::ios::trunc);
-                        if (!migrated) throw FileCorruptedException(servicesFile);
-                        ServiceCatalog::writeAll(migrated);
-                        if (!migrated) throw FileCorruptedException(servicesFile);
-                        migrated.close();
-                    } else {
-                        ServiceCatalog::setAllTemplates(legacyAdditional);
-                    }
-                }
-            } else {
-                ServiceCatalog::setAllTemplates({});
-            }
-        }
-        current = watchesFile;  load(w.watches, watchesFile);
-        for (Watch& x : w.watches) x.resolveLinks(w);
-        current = ordersFile;   load(w.orders, ordersFile);
-        for (Order& o : w.orders) o.resolveLinks(w);
-
+        loadServiceCatalog();
+        current = watchesFile;
+        load(w.watches, watchesFile);
+        for (Watch& watch : w.watches) watch.resolveLinks(w);
+        current = ordersFile;
+        load(w.orders, ordersFile);
+        for (Order& order : w.orders) order.resolveLinks(w);
         current = partRequestsFile;
-        {
-            std::ifstream in(path(partRequestsFile));
-            if (in) {
-                std::size_t count = 0;
-                if (!(in >> count) || count > 100000)
-                    throw FileCorruptedException(partRequestsFile);
-                for (std::size_t i = 0; i < count; ++i) {
-                    PartRequest request;
-                    if (!(in >> request.orderId >> request.partId))
-                        throw FileCorruptedException(partRequestsFile);
-                    // Ignore stale references rather than making an otherwise usable database unreadable.
-                    if (w.orders.findIf([&request](const Order& order) { return order.getId() == request.orderId; }) != w.orders.end() &&
-                        w.parts.findIf([&request](const Part& part) { return part.getId() == request.partId; }) != w.parts.end())
-                        w.partRequests.push_back(request);
-                }
-            }
-        }
+        loadPartRequests(w);
         current = notificationsFile;
-        {
-            std::ifstream in(path(notificationsFile));
-            if (in) {
-                std::size_t count = 0;
-                if (!(in >> count) || count > 100000)
-                    throw FileCorruptedException(notificationsFile);
-                for (std::size_t i = 0; i < count; ++i) {
-                    MasterNotification notification;
-                    if (!(in >> notification.masterId >> std::quoted(notification.message)))
-                        throw FileCorruptedException(notificationsFile);
-                    w.notifications.push_back(std::move(notification));
-                }
-            }
-        }
+        loadNotifications(w);
     } catch (const WorkshopException&) {
         quarantine();
-        w.clients.clear();
-        w.watches.clear();
-        w.masters.clear();
-        w.parts.clear();
-        w.orders.clear();
-        w.accounts.clear();
-        w.actionLog.clear();
-        w.partRequests.clear();
-        w.notifications.clear();
+        clearWorkshop(w);
         ServiceCatalog::setAllTemplates({});
         throw FileCorruptedException(current);
     }

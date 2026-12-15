@@ -9,6 +9,7 @@
 #include "ServiceCatalog.h"
 
 class QComboBox;
+class QDoubleSpinBox;
 class QFormLayout;
 class QLabel;
 class QSpinBox;
@@ -21,18 +22,18 @@ public:
 
     int getClientId() const;
     int getWatchId() const;
-    int getMasterId() const;                    
-    std::shared_ptr<Service> getService() const;   
+    int getMasterId() const;
+    std::shared_ptr<Service> getService() const;
     void accept() override;
 
 private:
     void validate() const;
     const Choice* currentWatch() const;
     const ServiceTemplate* currentTemplate() const;
-    void refillWatches();       
-    void refillServices();      
-    void updateServiceFields(); 
-    void updatePreview();       
+    void refillWatches();
+    void refillServices();
+    void updateServiceFields();
+    void updatePreview();
 
     Choices allWatches;
     bool serviceOnly;
@@ -47,5 +48,6 @@ private:
     QSpinBox* complexitySpin;
     QSpinBox* disassemblySpin;
     QSpinBox* complicationSpin;
+    QDoubleSpinBox* laborHoursSpin;
     QLabel* previewLabel;
 };

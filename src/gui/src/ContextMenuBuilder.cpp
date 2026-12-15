@@ -88,7 +88,7 @@ void ContextMenuBuilder::buildMastersMenu(bool hasRow, int id) const {
     add("Удалить", MainWindow::AdminOnly, [this] { win->onDelete(); });
 }
 
-void ContextMenuBuilder::buildPartsMenu(bool hasRow, int id) const {
+void ContextMenuBuilder::buildPartsMenu(bool hasRow, int) const {
     add("Добавить деталь", MainWindow::FrontDesk, [this] { win->onAddCurrent(); });
     if (!hasRow) return;
 

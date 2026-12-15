@@ -32,7 +32,7 @@ private:
     void buildClientsMenu(bool hasRow, int id) const;
     void buildWatchesMenu(bool hasRow, int id) const;
     void buildMastersMenu(bool hasRow, int id) const;
-    void buildPartsMenu(bool hasRow, int id) const;
+    void buildPartsMenu(bool hasRow, int) const;
     void buildOrdersMenu(bool hasRow, int id, int column);
 
     void addOrderTakeAction(const OrderMenuContext& ctx) const;
