@@ -159,6 +159,13 @@ namespace {
         std::map<int, QDate> projectedCompletion;
     };
 
+    struct CalendarDaySummary {
+        int orderCount = 0;
+        int masterCount = 0;
+        double totalHours = 0.0;
+        bool lateProjection = false;
+    };
+
     QDate nextWorkingDate(QDate date) {
         while (date.isValid() && !dates::isWorkingDay(date.toString(Qt::ISODate).toStdString()))
             date = date.addDays(1);
@@ -189,7 +196,7 @@ namespace {
                 const double allocated = std::min(remaining, available);
                 dailyLoad.hours += allocated;
                 remaining -= allocated;
-                dailyLoad.segments.emplace_back(CalendarOrderSegment{ task.order, allocated, remaining });
+                dailyLoad.segments.emplace_back(task.order, allocated, remaining);
                 schedule.projectedCompletion[task.order->getId()] = day;
                 if (remaining > 0.001) day = nextWorkingDate(day.addDays(1));
             }
@@ -217,8 +224,8 @@ namespace {
             QDate due = QDate::fromString(QString::fromStdString(order.plannedDate()), Qt::ISODate);
             if (!accepted.isValid()) accepted = today;
             if (!due.isValid()) due = QDate(9999, 12, 31);
-            tasks.emplace_back(CalendarTask{ &order, order.getMaster()->getId(), due, accepted,
-                estimatedHours, std::to_underlying(order.getStatus()) });
+            tasks.emplace_back(&order, order.getMaster()->getId(), due, accepted,
+                estimatedHours, std::to_underlying(order.getStatus()));
         }
         return tasks;
     }
@@ -238,28 +245,26 @@ namespace {
         return completion != schedule.projectedCompletion.end() && due.isValid() && completion->second > due;
     }
 
-    MonthOnlyCalendar::DayStyle calendarDayStyle(const CalendarSchedule& schedule,
-        const QDate& date, bool darkTheme) {
-        int orderCount = 0;
-        int masterCount = 0;
-        double totalHours = 0.0;
-        bool lateProjection = false;
+    CalendarDaySummary summarizeCalendarDay(const CalendarSchedule& schedule, const QDate& date) {
+        CalendarDaySummary summary;
         for (const auto& [masterId, masterDays] : schedule.byMaster) {
             static_cast<void>(masterId);
             const auto dayIt = masterDays.find(date);
             if (dayIt == masterDays.end()) continue;
-            ++masterCount;
-            totalHours += dayIt->second.hours;
-            orderCount += static_cast<int>(dayIt->second.segments.size());
+            ++summary.masterCount;
+            summary.totalHours += dayIt->second.hours;
+            summary.orderCount += static_cast<int>(dayIt->second.segments.size());
             for (const CalendarOrderSegment& segment : dayIt->second.segments)
-                lateProjection = lateProjection || hasLateProjection(segment, schedule);
+                summary.lateProjection = summary.lateProjection || hasLateProjection(segment, schedule);
         }
+        return summary;
+    }
 
+    MonthOnlyCalendar::DayStyle baseCalendarDayStyle(const QDate& date, bool darkTheme) {
         const std::string isoDate = date.toString(Qt::ISODate).toStdString();
         const QString holidayName = QString::fromStdString(dates::holidayName(isoDate));
         const QString nonWorkingName = QString::fromStdString(dates::nonWorkingDayName(isoDate));
         const QString transferName = QString::fromStdString(dates::workingDayTransferName(isoDate));
-        const bool nonWorkingDay = !dates::isWorkingDay(isoDate);
 
         MonthOnlyCalendar::DayStyle style;
         if (!holidayName.isEmpty()) {
@@ -267,7 +272,7 @@ namespace {
             style.foreground = darkTheme ? QColor("#ffabb5") : QColor("#a3293a");
             style.emphasized = true;
             style.tooltip = holidayName;
-        } else if (nonWorkingDay) {
+        } else if (!dates::isWorkingDay(isoDate)) {
             style.background = darkTheme ? QColor("#292f39") : QColor("#e9edf2");
             style.foreground = darkTheme ? QColor("#aab2bd") : QColor("#687384");
             style.tooltip = nonWorkingName.isEmpty() ? QStringLiteral("Выходной день") : nonWorkingName;
@@ -277,16 +282,33 @@ namespace {
             style.emphasized = true;
             style.tooltip = transferName;
         }
-        if (orderCount > 0) {
-            style.background = lateProjection
-                ? (darkTheme ? QColor("#843d38") : QColor("#c94d43"))
-                : (darkTheme ? QColor("#176b9b") : QColor("#1686c4"));
-            style.foreground = QColor("#ffffff");
-            style.emphasized = true;
-            style.tooltip = QString("Запланировано: %1 ч суммарно · занято мастеров: %2 · заказов: %3%4")
-                .arg(totalHours, 0, 'f', 1).arg(masterCount).arg(orderCount)
-                .arg(lateProjection ? QStringLiteral(" · есть перенос за плановый дедлайн") : QString{});
-        }
+        return style;
+    }
+
+    QColor scheduledDayBackground(bool lateProjection, bool darkTheme) {
+        if (lateProjection && darkTheme) return QColor("#843d38");
+        if (lateProjection) return QColor("#c94d43");
+        if (darkTheme) return QColor("#176b9b");
+        return QColor("#1686c4");
+    }
+
+    void applyScheduledDayStyle(MonthOnlyCalendar::DayStyle& style,
+        const CalendarDaySummary& summary, bool darkTheme) {
+        if (summary.orderCount == 0) return;
+        style.background = scheduledDayBackground(summary.lateProjection, darkTheme);
+        style.foreground = QColor("#ffffff");
+        style.emphasized = true;
+        style.tooltip = QString("Запланировано: %1 ч суммарно · занято мастеров: %2 · заказов: %3%4")
+            .arg(summary.totalHours, 0, 'f', 1).arg(summary.masterCount).arg(summary.orderCount)
+            .arg(summary.lateProjection
+                ? QStringLiteral(" · есть перенос за плановый дедлайн") : QString{});
+    }
+
+    MonthOnlyCalendar::DayStyle calendarDayStyle(const CalendarSchedule& schedule,
+        const QDate& date, bool darkTheme) {
+        const CalendarDaySummary summary = summarizeCalendarDay(schedule, date);
+        MonthOnlyCalendar::DayStyle style = baseCalendarDayStyle(date, darkTheme);
+        applyScheduledDayStyle(style, summary, darkTheme);
         return style;
     }
 
@@ -331,8 +353,10 @@ namespace {
 
     QString selectedDayFallback(const QDate& selectedDate) {
         const std::string isoDate = selectedDate.toString(Qt::ISODate).toStdString();
-        const QString holiday = QString::fromStdString(dates::nonWorkingDayName(isoDate));
-        if (!holiday.isEmpty()) return QStringLiteral("Нерабочий день: ") + holiday;
+        if (const QString holiday = QString::fromStdString(dates::nonWorkingDayName(isoDate));
+            !holiday.isEmpty()) {
+            return QStringLiteral("Нерабочий день: ") + holiday;
+        }
         if (!dates::isWorkingDay(isoDate)) return QStringLiteral("Выходной день");
         if (const std::string transfer = dates::workingDayTransferName(isoDate); !transfer.empty())
             return QString::fromStdString(transfer);

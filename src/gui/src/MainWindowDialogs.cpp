@@ -159,9 +159,9 @@ private:
         const QSignalBlocker signalBlocker(table_);
         table_->setRowCount(static_cast<int>(templates_.size()));
         const auto setReadOnlyItem = [this](int row, int column, const QString& text) {
-            auto* item = new QTableWidgetItem(text);
+            auto item = std::make_unique<QTableWidgetItem>(text);
             item->setFlags(item->flags() & ~Qt::ItemIsEditable);
-            table_->setItem(row, column, item);
+            table_->setItem(row, column, item.release());
         };
         const auto fillRow = [this, &setReadOnlyItem](int row, const ServiceTemplate& item, const QString& source) {
             setReadOnlyItem(row, 0, source);
@@ -173,7 +173,9 @@ private:
             if (item.extra == Disassembly) extra = "Разборка";
             else if (item.extra == Complications) extra = "Доп. функции";
             setReadOnlyItem(row, 4, extra);
-            table_->setItem(row, 5, new QTableWidgetItem(QString::number(item.estimatedLaborHours, 'f', 2)));
+            auto hoursItem = std::make_unique<QTableWidgetItem>(
+                QString::number(item.estimatedLaborHours, 'f', 2));
+            table_->setItem(row, 5, hoursItem.release());
         };
         for (int row = 0; row < static_cast<int>(templates_.size()); ++row) {
             const ServiceTemplate& item = templates_[static_cast<std::size_t>(row)];
@@ -195,8 +197,8 @@ private:
             QMessageBox::warning(this, "Проверка", "Услуга с таким названием уже есть для этого механизма.");
             return;
         }
-        templates_.emplace_back(ServiceTemplate{ name.toStdString(), mechanism.toStdString(), price_->value(),
-            static_cast<ServiceExtra>(extra_->currentData().toInt()), false, laborHours_->value() });
+        templates_.emplace_back(name.toStdString(), mechanism.toStdString(), price_->value(),
+            static_cast<ServiceExtra>(extra_->currentData().toInt()), false, laborHours_->value());
         name_->clear();
         price_->setValue(0);
         laborHours_->setValue(1.0);
@@ -451,8 +453,8 @@ Choices MainWindow::choicesFor(Tab tab, bool filterFlag) const {
 }
 
 QString MainWindowDialogs::detailsHtml(int tabIndex, int id) const {
-    const auto tab = static_cast<MainWindow::Tab>(tabIndex);
-    if (tab == MainWindow::WatchesTab) {
+    if (const auto tab = static_cast<MainWindow::Tab>(tabIndex);
+        tab == MainWindow::WatchesTab) {
         const Watch& watch = mainWindow.workshop->watches.findById(id);
         return watchDetailsHtml(watch, mainWindow.workshop->orders, mainWindow.session.role != Role::Guest);
     }

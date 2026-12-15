@@ -29,7 +29,7 @@ void FileStorage::save(const Repository<T, C>& repo, const std::string& file) co
 template <typename T, typename C>
 void FileStorage::load(Repository<T, C>& repo, const std::string& file) const {
     std::ifstream in(path(file));
-    if (!in) return;                         
+    if (!in) return;
     std::size_t n = 0;
     if (!(in >> n)) throw FileCorruptedException(file);
     for (std::size_t i = 0; i < n; ++i) {
@@ -100,8 +100,7 @@ void FileStorage::loadServiceCatalog() const {
         return;
     }
 
-    const bool legacyFormat = ServiceCatalog::readAll(input);
-    if (!legacyFormat) return;
+    if (const bool legacyFormat = ServiceCatalog::readAll(input); !legacyFormat) return;
 
     input.close();
     const std::vector<ServiceTemplate> legacyAdditional = ServiceCatalog::all();

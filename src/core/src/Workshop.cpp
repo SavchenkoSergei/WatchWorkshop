@@ -105,6 +105,15 @@ namespace {
         bool pending = false;
     };
 
+    struct ReservationContext {
+        Part& part;
+        std::vector<PartRequest>& requests;
+        int partId;
+        LogRepo& actionLog;
+        const Workshop::Actor& actor;
+        PartReservationManager& manager;
+    };
+
     std::vector<ReservationCandidate> collectReservationCandidates(
         OrderRepo& orders, const Part& part, const std::vector<PartRequest>& requests, int partId) {
         std::vector<ReservationCandidate> candidates;
@@ -131,37 +140,37 @@ namespace {
         return candidates;
     }
 
-    void releaseReservation(ReservationCandidate& candidate, Part& part,
-        std::vector<PartRequest>& requests, int partId, LogRepo& actionLog,
-        const Workshop::Actor& actor, PartReservationManager& manager) {
-        candidate.order->removeUsedPart(&part);
-        part.addStock(1);
+    void releaseReservation(ReservationCandidate& candidate, ReservationContext& context) {
+        candidate.order->removeUsedPart(&context.part);
+        context.part.addStock(1);
         candidate.allocated = false;
         candidate.pending = true;
         const int orderId = candidate.order->getId();
-        const bool requestExists = std::ranges::any_of(requests, [orderId, partId](const PartRequest& request) {
-            return request.orderId == orderId && request.partId == partId;
-        });
-        if (!requestExists) requests.emplace_back(PartRequest{ orderId, partId });
-        if (const Master* master = candidate.order->getMaster()) {
-            manager.addMasterNotification(master->getId(), std::format(
-                "Деталь «{}» снята с резерва заказа №{}: она передана заказу с более ранним дедлайном.",
-                part.getName(), orderId));
+        if (const bool requestExists = std::ranges::any_of(context.requests,
+            [orderId, partId = context.partId](const PartRequest& request) {
+                return request.orderId == orderId && request.partId == partId;
+            }); !requestExists) {
+            context.requests.emplace_back(orderId, context.partId);
         }
-        appendLog(actionLog, actor, "Перераспределение детали",
-            std::format("{} снята с заказа №{} в пользу более срочного заказа", part.getName(), orderId));
+        if (const Master* master = candidate.order->getMaster()) {
+            context.manager.addMasterNotification(master->getId(), std::format(
+                "Деталь «{}» снята с резерва заказа №{}: она передана заказу с более ранним дедлайном.",
+                context.part.getName(), orderId));
+        }
+        appendLog(context.actionLog, context.actor, "Перераспределение детали",
+            std::format("{} снята с заказа №{} в пользу более срочного заказа",
+                context.part.getName(), orderId));
     }
 
-    void releaseExcessReservations(std::vector<ReservationCandidate>& candidates, std::size_t winnerCount,
-        Part& part, std::vector<PartRequest>& requests, int partId, LogRepo& actionLog,
-        const Workshop::Actor& actor, PartReservationManager& manager) {
+    void releaseExcessReservations(std::vector<ReservationCandidate>& candidates,
+        std::size_t winnerCount, ReservationContext& context) {
         for (std::size_t index = winnerCount; index < candidates.size(); ++index) {
             ReservationCandidate& candidate = candidates[index];
-            if (candidate.allocated) releaseReservation(candidate, part, requests, partId, actionLog, actor, manager);
+            if (candidate.allocated) releaseReservation(candidate, context);
         }
     }
 
-    void notifyPendingReservation(ReservationCandidate& candidate, int requestingOrderId,
+    void notifyPendingReservation(const ReservationCandidate& candidate, int requestingOrderId,
         const Part& part, PartReservationManager& manager) {
         if (!candidate.pending || candidate.order->getId() == requestingOrderId) return;
         if (const Master* master = candidate.order->getMaster()) {
@@ -171,17 +180,16 @@ namespace {
         }
     }
 
-    void allocateWinningReservations(std::vector<ReservationCandidate>& candidates, std::size_t winnerCount,
-        Part& part, int requestingOrderId, LogRepo& actionLog, const Workshop::Actor& actor,
-        PartReservationManager& manager) {
+    void allocateWinningReservations(std::vector<ReservationCandidate>& candidates,
+        std::size_t winnerCount, int requestingOrderId, ReservationContext& context) {
         for (std::size_t index = 0; index < winnerCount; ++index) {
             ReservationCandidate& candidate = candidates[index];
             if (candidate.allocated) continue;
-            part.writeOff(1);
-            candidate.order->addUsedPart(&part);
-            notifyPendingReservation(candidate, requestingOrderId, part, manager);
-            appendLog(actionLog, actor, "Деталь зарезервирована за заказом",
-                std::format("{}: заказ №{}, дедлайн {}", part.getName(), candidate.order->getId(),
+            context.part.writeOff(1);
+            candidate.order->addUsedPart(&context.part);
+            notifyPendingReservation(candidate, requestingOrderId, context.part, context.manager);
+            appendLog(context.actionLog, context.actor, "Деталь зарезервирована за заказом",
+                std::format("{}: заказ №{}, дедлайн {}", context.part.getName(), candidate.order->getId(),
                     candidate.order->plannedDate()));
         }
     }
@@ -510,7 +518,7 @@ void Workshop::removeService(int orderId, std::size_t serviceIndex) {
 
 void PartReservationManager::addMasterNotification(int masterId, std::string message) {
     if (masterId != 0 && !message.empty())
-        workshop_.notifications.emplace_back(MasterNotification{ masterId, std::move(message) });
+        workshop_.notifications.emplace_back(masterId, std::move(message));
 }
 
 std::vector<std::string> Workshop::takeNotifications(int masterId) {
@@ -589,10 +597,11 @@ void PartReservationManager::reconcilePartRequests(int partId, int requestingOrd
     const auto capacity = static_cast<std::size_t>(part.getQuantity()) + reservedCount;
     const auto winnerCount = std::min(capacity, candidates.size());
 
-    releaseExcessReservations(candidates, winnerCount, part, workshop.partRequests, partId,
-        workshop.actionLog, workshop.actor, *this);
-    allocateWinningReservations(candidates, winnerCount, part, requestingOrderId,
-        workshop.actionLog, workshop.actor, *this);
+    ReservationContext context{
+        part, workshop.partRequests, partId, workshop.actionLog, workshop.actor, *this
+    };
+    releaseExcessReservations(candidates, winnerCount, context);
+    allocateWinningReservations(candidates, winnerCount, requestingOrderId, context);
     removeResolvedRequests(workshop.partRequests, candidates, winnerCount, partId);
 }
 
@@ -626,7 +635,7 @@ PartRequestResult Workshop::requestPartForOrder(int orderId, int partId) {
                 return candidate.getId();
         return 0;
     }();
-    const int waiting = static_cast<int>(std::ranges::count_if(partRequests,
+    const auto waiting = static_cast<int>(std::ranges::count_if(partRequests,
         [partId](const PartRequest& request) { return request.partId == partId; }));
     if (!allocated && order.getMaster()) {
         const auto winner = orders.findIf([winnerId](const Order& candidate) {

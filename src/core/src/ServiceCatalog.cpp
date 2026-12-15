@@ -1,6 +1,7 @@
 #include "ServiceCatalog.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <charconv>
@@ -26,30 +27,62 @@ namespace {
         return templates;
     }
 
-    double legacyLaborHours(const std::string& mechanism, const std::string& name) {
-        if (mechanism == "кварцевый") {
-            if (name == "Диагностика") return 0.50;
-            if (name == "Замена элемента питания" || name == "Замена ремешка или браслета") return 0.25;
-            if (name == "Замена стекла") return 1.25;
-            if (name == "Проверка и восстановление водозащиты") return 1.00;
-            if (name == "Замена кварцевого механизма") return 1.50;
-        } else if (mechanism == "механический") {
-            if (name == "Диагностика") return 0.75;
-            if (name == "Чистка и смазка механизма") return 4.00;
-            if (name == "Регулировка хода") return 1.00;
-            if (name == "Замена заводной головки и штока") return 1.50;
-            if (name == "Замена заводной пружины") return 2.50;
-            if (name == "Замена стекла") return 1.50;
-            if (name == "Реставрация механизма") return 8.00;
-        } else if (mechanism == "хронограф") {
-            if (name == "Диагностика") return 1.00;
-            if (name == "Чистка и смазка хронографа") return 6.00;
-            if (name == "Настройка хронографа") return 2.00;
-            if (name == "Замена толкателей и кнопок") return 1.50;
-            if (name == "Ремонт календаря и фазы луны") return 3.00;
-            if (name == "Замена стекла") return 2.00;
+    struct LegacyLaborDefault {
+        std::string_view mechanism;
+        std::string_view name;
+        double hours;
+    };
+
+    double legacyLaborHours(std::string_view mechanism, std::string_view name) {
+        static constexpr std::array defaults{
+            LegacyLaborDefault{ "кварцевый", "Диагностика", 0.50 },
+            LegacyLaborDefault{ "кварцевый", "Замена элемента питания", 0.25 },
+            LegacyLaborDefault{ "кварцевый", "Замена ремешка или браслета", 0.25 },
+            LegacyLaborDefault{ "кварцевый", "Замена стекла", 1.25 },
+            LegacyLaborDefault{ "кварцевый", "Проверка и восстановление водозащиты", 1.00 },
+            LegacyLaborDefault{ "кварцевый", "Замена кварцевого механизма", 1.50 },
+            LegacyLaborDefault{ "механический", "Диагностика", 0.75 },
+            LegacyLaborDefault{ "механический", "Чистка и смазка механизма", 4.00 },
+            LegacyLaborDefault{ "механический", "Регулировка хода", 1.00 },
+            LegacyLaborDefault{ "механический", "Замена заводной головки и штока", 1.50 },
+            LegacyLaborDefault{ "механический", "Замена заводной пружины", 2.50 },
+            LegacyLaborDefault{ "механический", "Замена стекла", 1.50 },
+            LegacyLaborDefault{ "механический", "Реставрация механизма", 8.00 },
+            LegacyLaborDefault{ "хронограф", "Диагностика", 1.00 },
+            LegacyLaborDefault{ "хронограф", "Чистка и смазка хронографа", 6.00 },
+            LegacyLaborDefault{ "хронограф", "Настройка хронографа", 2.00 },
+            LegacyLaborDefault{ "хронограф", "Замена толкателей и кнопок", 1.50 },
+            LegacyLaborDefault{ "хронограф", "Ремонт календаря и фазы луны", 3.00 },
+            LegacyLaborDefault{ "хронограф", "Замена стекла", 2.00 }
+        };
+        const auto match = std::ranges::find_if(defaults, [mechanism, name](const LegacyLaborDefault& item) {
+            return item.mechanism == mechanism && item.name == name;
+        });
+        return match == defaults.end() ? 1.00 : match->hours;
+    }
+
+    struct CatalogFormat {
+        std::size_t count = 0;
+        bool version2 = false;
+        bool version3 = false;
+    };
+
+    CatalogFormat readCatalogFormat(std::istream& in) {
+        std::string header;
+        if (!(in >> header)) throw FileCorruptedException("service catalog");
+
+        CatalogFormat format;
+        format.version3 = header == "SERVICES_V3";
+        format.version2 = header == "SERVICES_V2" || format.version3;
+        if (format.version2) {
+            if (!(in >> format.count)) throw FileCorruptedException("service catalog");
+        } else {
+            const auto [ptr, error] = std::from_chars(header.data(), header.data() + header.size(), format.count);
+            if (error != std::errc{} || ptr != header.data() + header.size())
+                throw FileCorruptedException("service catalog");
         }
-        return 1.00;
+        if (format.count > 10000) throw FileCorruptedException("service catalog");
+        return format;
     }
 
     bool validServiceTemplate(const ServiceTemplate& item) {
@@ -61,6 +94,23 @@ namespace {
         if (item.extra == ServiceExtra::Disassembly && item.mechanism != "механический") return false;
         if (item.extra == ServiceExtra::Complications && item.mechanism != "хронограф") return false;
         return true;
+    }
+    ServiceTemplate readServiceTemplate(std::istream& in, const CatalogFormat& format) {
+        ServiceTemplate item;
+        int extra = 0;
+        int standard = 0;
+        if (!(in >> std::quoted(item.name) >> std::quoted(item.mechanism) >> item.basePrice >> extra))
+            throw FileCorruptedException("service catalog");
+        if (format.version2 && (!(in >> standard) || (standard != 0 && standard != 1)))
+            throw FileCorruptedException("service catalog");
+        if (format.version3 && !(in >> item.estimatedLaborHours))
+            throw FileCorruptedException("service catalog");
+        if (!format.version3) item.estimatedLaborHours = legacyLaborHours(item.mechanism, item.name);
+        if (extra < 0 || extra > 2) throw FileCorruptedException("service catalog");
+        item.extra = static_cast<ServiceExtra>(extra);
+        item.standard = standard == 1;
+        if (!validServiceTemplate(item)) throw FileCorruptedException("service catalog");
+        return item;
     }
 }
 
@@ -90,42 +140,13 @@ void ServiceCatalog::writeAll(std::ostream& out) {
 }
 
 bool ServiceCatalog::readAll(std::istream& in) {
-    std::string header;
-    if (!(in >> header)) throw FileCorruptedException("service catalog");
-
-    const bool version3 = header == "SERVICES_V3";
-    const bool version2 = header == "SERVICES_V2" || version3;
-    std::size_t count = 0;
-    if (version2) {
-        if (!(in >> count)) throw FileCorruptedException("service catalog");
-    } else {
-        const auto [ptr, error] = std::from_chars(header.data(), header.data() + header.size(), count);
-        if (error != std::errc{} || ptr != header.data() + header.size())
-            throw FileCorruptedException("service catalog");
-    }
-    if (count > 10000) throw FileCorruptedException("service catalog");
-
+    const CatalogFormat format = readCatalogFormat(in);
     std::vector<ServiceTemplate> loaded;
-    loaded.reserve(count);
-    for (std::size_t i = 0; i < count; ++i) {
-        ServiceTemplate item;
-        int extra = 0;
-        int standard = 0;
-        if (!(in >> std::quoted(item.name) >> std::quoted(item.mechanism) >> item.basePrice >> extra))
-            throw FileCorruptedException("service catalog");
-        if (version2 && (!(in >> standard) || (standard != 0 && standard != 1)))
-            throw FileCorruptedException("service catalog");
-        if (version3 && !(in >> item.estimatedLaborHours))
-            throw FileCorruptedException("service catalog");
-        if (!version3) item.estimatedLaborHours = legacyLaborHours(item.mechanism, item.name);
-        if (extra < 0 || extra > 2) throw FileCorruptedException("service catalog");
-        item.extra = static_cast<ServiceExtra>(extra);
-        item.standard = standard == 1;
-        if (!validServiceTemplate(item)) throw FileCorruptedException("service catalog");
-        loaded.push_back(std::move(item));
-    }
+    loaded.reserve(format.count);
+    for (std::size_t index = 0; index < format.count; ++index)
+        loaded.push_back(readServiceTemplate(in, format));
     setAllTemplates(std::move(loaded));
-    return !version2;
+    return !format.version2;
 }
 
 namespace {

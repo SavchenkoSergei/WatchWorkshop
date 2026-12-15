@@ -78,8 +78,10 @@ void LogTableModel::refresh() {
 
 QVariant LogTableModel::data(const QModelIndex& index, int role) const {
     const int firstVisibleRow = page_ * pageSize();
-    const int visibleRows = std::max(0, std::min(pageSize(), totalEntries() - firstVisibleRow));
-    if (!index.isValid() || index.row() < 0 || index.row() >= visibleRows) return {};
+    if (const int visibleRows = std::max(0, std::min(pageSize(), totalEntries() - firstVisibleRow));
+        !index.isValid() || index.row() < 0 || index.row() >= visibleRows) {
+        return {};
+    }
     if (role == Qt::ToolTipRole) role = Qt::DisplayRole;
     if (role != Qt::DisplayRole) return {};
 
