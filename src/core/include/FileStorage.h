@@ -23,7 +23,7 @@ private:
     void load(Repository<T, C>& repo, const std::string& file) const;
 
     std::string path(const std::string& file) const;
-    void quarantine() const;
+    void restoreBackups() const;
     void clearWorkshop(Workshop& workshop) const;
     void loadServiceCatalog() const;
     void loadPartRequests(Workshop& workshop) const;

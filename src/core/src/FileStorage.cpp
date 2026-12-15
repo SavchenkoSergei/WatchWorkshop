@@ -1,6 +1,7 @@
 #include "FileStorage.h"
 
 #include <filesystem>
+#include <array>
 #include <fstream>
 #include <iomanip>
 #include <utility>
@@ -39,16 +40,49 @@ void FileStorage::load(Repository<T, C>& repo, const std::string& file) const {
     }
 }
 
-void FileStorage::quarantine() const {
+void FileStorage::restoreBackups() const {
     std::error_code ec;
-    for (const std::string& file : {clientsFile, watchesFile, mastersFile, ordersFile, partsFile,
-        accountsFile, logFile, partRequestsFile, notificationsFile, servicesFile, defaultServicesFile})
-        if (fs::exists(path(file), ec)) fs::rename(path(file), path(file) + ".bak", ec);
+    fs::create_directories(dataDir, ec);
+    if (ec) throw FileCorruptedException(dataDir + ": " + ec.message());
+
+    const std::array<std::string, 11> files{
+        clientsFile, watchesFile, mastersFile, ordersFile, partsFile, accountsFile,
+        logFile, partRequestsFile, notificationsFile, servicesFile, defaultServicesFile
+    };
+
+    for (const std::string& file : files) {
+        const fs::path currentPath(path(file));
+        fs::path appendedBackup(currentPath);
+        appendedBackup += ".bak";
+        fs::path replacedExtensionBackup(currentPath);
+        replacedExtensionBackup.replace_extension(".bak");
+
+        ec.clear();
+        if (fs::exists(currentPath, ec)) continue;
+        if (ec) throw FileCorruptedException(currentPath.string() + ": " + ec.message());
+
+        const std::array<fs::path, 2> backups{ appendedBackup, replacedExtensionBackup };
+        for (const fs::path& backupPath : backups) {
+            ec.clear();
+            if (!fs::exists(backupPath, ec)) {
+                if (ec) throw FileCorruptedException(backupPath.string() + ": " + ec.message());
+                continue;
+            }
+
+            ec.clear();
+            fs::copy_file(backupPath, currentPath, fs::copy_options::none, ec);
+            if (ec)
+                throw FileCorruptedException("не удалось восстановить " + file + " из " +
+                    backupPath.filename().string() + ": " + ec.message());
+            break;
+        }
+    }
 }
 
 void FileStorage::saveAll(const Workshop& w) const {
     std::error_code ec;
     fs::create_directories(dataDir, ec);
+    if (ec) throw FileCorruptedException(dataDir + ": " + ec.message());
     save(w.clients, clientsFile);
     save(w.watches, watchesFile);
     save(w.masters, mastersFile);
@@ -163,6 +197,14 @@ void FileStorage::loadNotifications(Workshop& workshop) const {
 
 void FileStorage::loadAll(Workshop& w) const {
     clearWorkshop(w);
+    restoreBackups();
+
+    for (const std::string& requiredFile : { partsFile, servicesFile }) {
+        std::error_code ec;
+        if (!fs::exists(path(requiredFile), ec) || ec)
+            throw FileCorruptedException(requiredFile + " (нет файла данных или резервной копии .bak)");
+    }
+
     std::string current;
     try {
         current = clientsFile;
@@ -188,7 +230,6 @@ void FileStorage::loadAll(Workshop& w) const {
         current = notificationsFile;
         loadNotifications(w);
     } catch (const WorkshopException&) {
-        quarantine();
         clearWorkshop(w);
         ServiceCatalog::setAllTemplates({});
         throw FileCorruptedException(current);

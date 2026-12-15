@@ -28,6 +28,7 @@
 #include <QMessageBox>
 #include <QSettings>
 #include <QSignalBlocker>
+#include <QStringList>
 #include <QTableView>
 #include <QUrl>
 
@@ -367,10 +368,30 @@ struct PartChoiceGroups {
     Choices waitingAlternatives;
 };
 
-PartChoiceGroups buildPartChoiceGroups(const PartRepo& parts, const Watch& watch) {
-    PartChoiceGroups groups;
+Choices buildPartCategoryChoices(const PartRepo& parts, const Watch& watch) {
+    QStringList names;
     for (const Part& part : parts) {
         if (!part.isCompatibleWith(watch)) continue;
+        const QString category = QString::fromStdString(part.getCategory()).trimmed();
+        if (!category.isEmpty() && !names.contains(category, Qt::CaseInsensitive))
+            names.push_back(category);
+    }
+
+    names.sort(Qt::CaseInsensitive);
+    Choices choices;
+    for (int index = 0; index < names.size(); ++index)
+        choices.push_back(Choice{ index, names[index], 0, "", "" });
+    return choices;
+}
+
+PartChoiceGroups buildPartChoiceGroups(
+    const PartRepo& parts, const Watch& watch, const QString& category) {
+    PartChoiceGroups groups;
+    for (const Part& part : parts) {
+        if (!part.isCompatibleWith(watch) ||
+            QString::fromStdString(part.getCategory()).compare(category, Qt::CaseInsensitive) != 0)
+            continue;
+
         const bool original = part.isOriginalFor(watch);
         const QString label = QString::fromStdString(part.getName()) +
             (original ? " · ОРИГИНАЛ" : " · АНАЛОГ") +
@@ -730,29 +751,42 @@ void MainWindowDialogs::addPartToOrderImpl(int orderId) {
     const Watch* watch = order.getWatch();
     if (!watch) throw InvalidInputException("У заказа нет часов");
 
-    const PartChoiceGroups groups = buildPartChoiceGroups(mainWindow.workshop->parts, *watch);
+    const Choices categories = buildPartCategoryChoices(mainWindow.workshop->parts, *watch);
+    if (categories.isEmpty())
+        throw InvalidInputException("Для этой модели нет зарегистрированных совместимых деталей");
+
+    int categoryIndex = 0;
+    if (!mainWindow.pick("Подбор детали — выберите категорию", categories, categoryIndex)) return;
+    const QString category = categories[categoryIndex].title;
+    const PartChoiceGroups groups = buildPartChoiceGroups(mainWindow.workshop->parts, *watch, category);
+
     Choices selectable;
-    QString prompt;
+    QString selectionTitle = "Подбор детали — " + category;
     if (!groups.availableOriginals.isEmpty()) {
         selectable = groups.availableOriginals;
-        prompt = "Найдены оригинальные детали. Аналоги не предлагаются, пока оригинал есть в наличии.";
-    } else if (!groups.availableAlternatives.isEmpty()) {
-        selectable = groups.availableAlternatives;
-        prompt = "Оригинальных деталей нет в наличии. Предлагаются совместимые аналоги.";
     } else {
-        selectable = groups.waitingOriginals;
+        selectable = groups.availableAlternatives;
+        selectable += groups.waitingOriginals;
         selectable += groups.waitingAlternatives;
-        if (selectable.isEmpty())
-            throw InvalidInputException("Для этой модели нет зарегистрированных совместимых деталей");
-        if (const auto answer = QMessageBox::question(&mainWindow, "Детали отсутствуют",
-            "Оригинальных и аналоговых деталей в наличии нет. Поставить заказ в очередь ожидания? "
-            "Приоритет будет определён по ближайшему плановому дедлайну.",
-            QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes); answer != QMessageBox::Yes) return;
-        prompt = "Выберите деталь для постановки в очередь ожидания.";
+        if (selectable.isEmpty()) {
+            QMessageBox::information(&mainWindow, "Нет совместимых деталей",
+                QString("В категории «%1» нет деталей, совместимых с этой моделью часов.")
+                    .arg(category));
+            return;
+        }
+
+        if (groups.availableAlternatives.isEmpty()) {
+            if (const auto answer = QMessageBox::question(&mainWindow, "Детали отсутствуют",
+                "В категории «" + category + "» нет деталей в наличии. "
+                "Поставить выбранную деталь в очередь ожидания?",
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes); answer != QMessageBox::Yes) return;
+        } else {
+            selectionTitle += " (оригинала нет в наличии)";
+        }
     }
 
     int partId = 0;
-    if (!mainWindow.pick("Подбор детали · " + prompt, selectable, partId)) return;
+    if (!mainWindow.pick(selectionTitle, selectable, partId)) return;
     if (const Part& selectedPart = mainWindow.workshop->parts.findById(partId);
         !selectedPart.isOriginalFor(*watch)) {
         QMessageBox::information(&mainWindow, "Совместимый аналог",

@@ -9,6 +9,7 @@
 #include <string_view>
 #include <iomanip>
 #include <istream>
+#include <limits>
 #include <ostream>
 #include <stdexcept>
 #include <sstream>
@@ -63,27 +64,13 @@ namespace {
 
     struct CatalogFormat {
         std::size_t count = 0;
-        bool version2 = false;
-        bool version3 = false;
+        int requiredVersion = 0; // 0 = infer from each row, 2/3 = explicit header.
     };
 
-    CatalogFormat readCatalogFormat(std::istream& in) {
-        std::string header;
-        if (!(in >> header)) throw FileCorruptedException("service catalog");
-
-        CatalogFormat format;
-        format.version3 = header == "SERVICES_V3";
-        format.version2 = header == "SERVICES_V2" || format.version3;
-        if (format.version2) {
-            if (!(in >> format.count)) throw FileCorruptedException("service catalog");
-        } else {
-            const auto [ptr, error] = std::from_chars(header.data(), header.data() + header.size(), format.count);
-            if (error != std::errc{} || ptr != header.data() + header.size())
-                throw FileCorruptedException("service catalog");
-        }
-        if (format.count > 10000) throw FileCorruptedException("service catalog");
-        return format;
-    }
+    struct ParsedServiceTemplate {
+        ServiceTemplate item;
+        int version = 1;
+    };
 
     bool validServiceTemplate(const ServiceTemplate& item) {
         if (item.name.empty() || item.name.size() > 80 || item.basePrice < 0 || !std::isfinite(item.basePrice) ||
@@ -95,23 +82,73 @@ namespace {
         if (item.extra == ServiceExtra::Complications && item.mechanism != "хронограф") return false;
         return true;
     }
-    ServiceTemplate readServiceTemplate(std::istream& in, const CatalogFormat& format) {
-        ServiceTemplate item;
+
+    CatalogFormat readCatalogFormat(std::istream& in) {
+        std::string header;
+        if (!(in >> header)) throw FileCorruptedException("service catalog");
+
+        CatalogFormat format;
+        if (header == "SERVICES_V2") {
+            format.requiredVersion = 2;
+        } else if (header == "SERVICES_V3") {
+            format.requiredVersion = 3;
+        } else {
+            const auto [ptr, error] = std::from_chars(header.data(), header.data() + header.size(), format.count);
+            if (error != std::errc{} || ptr != header.data() + header.size())
+                throw FileCorruptedException("service catalog");
+        }
+
+        if (format.requiredVersion != 0 && !(in >> format.count))
+            throw FileCorruptedException("service catalog");
+        if (format.count > 10000) throw FileCorruptedException("service catalog");
+        in.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+        return format;
+    }
+
+    ParsedServiceTemplate readServiceTemplate(std::istream& in, const CatalogFormat& format) {
+        std::string line;
+        while (std::getline(in, line)) {
+            if (line.find_first_not_of(" \t\r") != std::string::npos) break;
+        }
+        if (!in && line.empty()) throw FileCorruptedException("service catalog");
+
+        std::istringstream row(line);
+        ParsedServiceTemplate parsed;
+        ServiceTemplate& item = parsed.item;
         int extra = 0;
         int standard = 0;
-        if (!(in >> std::quoted(item.name) >> std::quoted(item.mechanism) >> item.basePrice >> extra))
+        if (!(row >> std::quoted(item.name) >> std::quoted(item.mechanism) >> item.basePrice >> extra))
             throw FileCorruptedException("service catalog");
-        if (format.version2 && (!(in >> standard) || (standard != 0 && standard != 1)))
+
+        row >> std::ws;
+        bool hasStandard = false;
+        bool hasLaborHours = false;
+        if (!row.eof()) {
+            if (!(row >> standard) || (standard != 0 && standard != 1))
+                throw FileCorruptedException("service catalog");
+            hasStandard = true;
+            row >> std::ws;
+            if (!row.eof()) {
+                if (!(row >> item.estimatedLaborHours))
+                    throw FileCorruptedException("service catalog");
+                hasLaborHours = true;
+                row >> std::ws;
+                if (!row.eof()) throw FileCorruptedException("service catalog");
+            }
+        }
+
+        parsed.version = hasLaborHours ? 3 : (hasStandard ? 2 : 1);
+        if (format.requiredVersion != 0 && parsed.version != format.requiredVersion)
             throw FileCorruptedException("service catalog");
-        if (format.version3 && !(in >> item.estimatedLaborHours))
-            throw FileCorruptedException("service catalog");
-        if (!format.version3) item.estimatedLaborHours = legacyLaborHours(item.mechanism, item.name);
+
+        if (!hasLaborHours) item.estimatedLaborHours = legacyLaborHours(item.mechanism, item.name);
         if (extra < 0 || extra > 2) throw FileCorruptedException("service catalog");
         item.extra = static_cast<ServiceExtra>(extra);
-        item.standard = standard == 1;
+        item.standard = hasStandard && standard == 1;
         if (!validServiceTemplate(item)) throw FileCorruptedException("service catalog");
-        return item;
+        return parsed;
     }
+
 }
 
 const std::vector<ServiceTemplate>& ServiceCatalog::all() {
@@ -131,7 +168,7 @@ std::vector<const ServiceTemplate*> ServiceCatalog::forMechanism(std::string_vie
 
 void ServiceCatalog::writeAll(std::ostream& out) {
     const auto& templates = all();
-    out << "SERVICES_V3 " << templates.size() << '\n';
+    out << templates.size() << '\n';
     for (const ServiceTemplate& item : templates) {
         out << std::quoted(item.name) << ' ' << std::quoted(item.mechanism) << ' '
             << std::format("{:.10g}", item.basePrice) << ' ' << std::to_underlying(item.extra) << ' '
@@ -143,10 +180,17 @@ bool ServiceCatalog::readAll(std::istream& in) {
     const CatalogFormat format = readCatalogFormat(in);
     std::vector<ServiceTemplate> loaded;
     loaded.reserve(format.count);
-    for (std::size_t index = 0; index < format.count; ++index)
-        loaded.push_back(readServiceTemplate(in, format));
+    int detectedVersion = format.requiredVersion;
+    for (std::size_t index = 0; index < format.count; ++index) {
+        ParsedServiceTemplate parsed = readServiceTemplate(in, format);
+        if (detectedVersion == 0) detectedVersion = parsed.version;
+        else if (parsed.version != detectedVersion) throw FileCorruptedException("service catalog");
+        loaded.push_back(std::move(parsed.item));
+    }
     setAllTemplates(std::move(loaded));
-    return !format.version2;
+    // Legacy catalogs did not contain the standard flag or labor-hour estimate.
+    // Empty unversioned catalogs are treated as legacy so the defaults can be restored.
+    return format.requiredVersion == 0 && (detectedVersion == 0 || detectedVersion == 1);
 }
 
 namespace {

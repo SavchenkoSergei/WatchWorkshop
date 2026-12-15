@@ -5,6 +5,7 @@
 #include <map>
 #include <vector>
 #include <functional>
+#include <exception>
 #include <memory>
 #include <string_view>
 #include <utility>
@@ -327,28 +328,15 @@ namespace {
         return dayIt == masterIt->second.end() ? nullptr : &dayIt->second;
     }
 
-    QString formatCalendarOrderLine(const CalendarOrderSegment& segment, const CalendarSchedule& schedule) {
+    QString formatCalendarOrderLine(const CalendarOrderSegment& segment, const CalendarSchedule&) {
         const Order& order = *segment.order;
         const QString watch = order.getWatch()
             ? QString::fromStdString(order.getWatch()->getBrand() + " " + order.getWatch()->getModel())
             : QStringLiteral("часы не указаны");
-        const QDate due = QDate::fromString(QString::fromStdString(order.plannedDate()), Qt::ISODate);
-        const auto projected = schedule.projectedCompletion.find(order.getId());
-        const bool late = projected != schedule.projectedCompletion.end() && due.isValid() && projected->second > due;
-        const QString deadlineText = due.isValid()
-            ? QLocale(QLocale::Russian).toString(due, "d MMMM yyyy")
-            : QStringLiteral("не определён");
-        const QString forecastText = projected != schedule.projectedCompletion.end()
-            ? QLocale(QLocale::Russian).toString(projected->second, "d MMMM yyyy")
-            : QStringLiteral("не рассчитан");
-        const QString finishNote = late
-            ? QStringLiteral(" · задержка относительно срока: %1 календ. дн.").arg(due.daysTo(projected->second))
-            : QString{};
-        return QString("№%1 · %2 · оценка труда: %3 ч · на день: %4 ч · останется после дня: %5 ч · дедлайн: %6 · прогноз завершения: %7 · статус: %8%9")
-            .arg(order.getId()).arg(watch).arg(order.estimatedLaborHours(), 0, 'f', 2)
-            .arg(segment.hours, 0, 'f', 1).arg(segment.remainingHours, 0, 'f', 1)
-            .arg(deadlineText).arg(forecastText)
-            .arg(QString::fromStdString(statusToString(order.getStatus()))).arg(finishNote);
+        return QString("№%1 · %2 · %3 ч")
+            .arg(order.getId())
+            .arg(watch)
+            .arg(segment.hours, 0, 'f', 1);
     }
 
     QString selectedDayFallback(const QDate& selectedDate) {
@@ -827,7 +815,7 @@ QWidget* MainWindow::buildMasterCalendar(QWidget* parent) {
 
     ui.masterWorkloadTable = new QTableWidget(rightPanel);
     ui.masterWorkloadTable->setColumnCount(4);
-    ui.masterWorkloadTable->setHorizontalHeaderLabels({ "Мастер", "Часы", "Заказов за день", "План на день" });
+    ui.masterWorkloadTable->setHorizontalHeaderLabels({ "Мастер", "Часы", "Заказов за день", "Заказы" });
     ui.masterWorkloadTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     ui.masterWorkloadTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     ui.masterWorkloadTable->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -843,18 +831,6 @@ QWidget* MainWindow::buildMasterCalendar(QWidget* parent) {
     ui.masterWorkloadTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
     rightLayout->addWidget(ui.masterWorkloadTable, 1);
 
-    auto* legend = new QLabel(
-        "Голубой — запланирована работа; красный — государственный праздник; серый — выходной или перенос; "
-        "зелёный — рабочая суббота по переносу. "
-        "Норма одного мастера — 8 часов в рабочий день. Заказы распределяются по ближайшему дедлайну, "
-        "а при равном сроке выше ставятся уже начатые ремонты. Срок заказа рассчитывается в рабочих днях "
-        "по длительности услуг, а трудозатраты задаются отдельно в часах для каждой услуги и суммируются в заказе. "
-        "Значения по умолчанию берутся из каталога, их можно изменить при добавлении заказа или услуги. Остаток "
-        "трудозатрат ориентировочно зависит от статуса: «Принят» — 100%, «На диагностике» — 70%, "
-        "«В работе» — 35%. Праздники отмечены "
-        "по календарю Беларуси.", rightPanel);
-    legend->setWordWrap(true);
-    rightLayout->addWidget(legend);
     rightPanel->setLayout(rightLayout.release());
     root->addWidget(rightPanel, 2);
     page->setLayout(root.release());
@@ -884,11 +860,13 @@ void MainWindow::refreshMasterCalendar() {
     const QString completionLabel = completionDate.isValid()
         ? QLocale(QLocale::Russian).toString(completionDate, "d MMMM yyyy")
         : QStringLiteral("нет активных заказов с назначенным мастером");
-    ui.masterCalendarCaption->setText(
-        "План загрузки на " + QLocale(QLocale::Russian).toString(selectedDate, "d MMMM yyyy") +
-        " · норма: " + QString::number(kMasterDailyCapacityHours, 'f', 0) + " ч на мастера в рабочий день" +
-        (holiday.isEmpty() ? QString{} : " · " + holiday) +
-        "\nПрогноз завершения всех назначенных заказов: " + completionLabel);
+    const QString selectedDateLabel =
+        QLocale(QLocale::Russian).toString(selectedDate, "d MMMM yyyy");
+    const QString dayNote = holiday.isEmpty() ? QString{} : " · " + holiday;
+    const QString completionNote = completionDate.isValid()
+        ? "\nВсе заказы будут готовы: " + completionLabel
+        : "\n" + completionLabel;
+    ui.masterCalendarCaption->setText(selectedDateLabel + dayNote + completionNote);
 
     const QDate firstDay(ui.masterCalendar->yearShown(), ui.masterCalendar->monthShown(), 1);
     const QDate lastDay = firstDay.addMonths(1).addDays(-1);
@@ -897,9 +875,56 @@ void MainWindow::refreshMasterCalendar() {
     populateMasterWorkloadTable(*ui.masterWorkloadTable, workshop->masters, schedule, selectedDate);
 }
 void MainWindow::closeEvent(QCloseEvent* event) {
-    if (session.role != Role::Guest)
-        runGuarded(this, [this] { workshop->saveAll(); });
-    event->accept();
+    if (session.role == Role::Guest) {
+        event->accept();
+        return;
+    }
+
+    QMessageBox prompt(this);
+    prompt.setIcon(QMessageBox::Question);
+    prompt.setWindowTitle("Сохранение изменений");
+    prompt.setText("Сохранить изменения перед выходом?");
+    prompt.setStandardButtons(QMessageBox::NoButton);
+    QPushButton* saveButton = prompt.addButton("Сохранить", QMessageBox::AcceptRole);
+    QPushButton* discardButton = prompt.addButton("Не сохранять", QMessageBox::DestructiveRole);
+    QPushButton* cancelButton = prompt.addButton("Отмена", QMessageBox::RejectRole);
+    prompt.setDefaultButton(saveButton);
+    prompt.setEscapeButton(cancelButton);
+    prompt.exec();
+
+    if (prompt.clickedButton() == saveButton) {
+        try {
+            workshop->saveAll();
+            event->accept();
+        } catch (const std::exception& error) {
+            QMessageBox::critical(this, "Ошибка сохранения",
+                QString("Не удалось сохранить данные. Приложение останется открытым.\n\n%1")
+                    .arg(QString::fromUtf8(error.what())));
+            session.relogin = false;
+            event->ignore();
+        }
+        return;
+    }
+
+    if (prompt.clickedButton() == discardButton) {
+        if (session.relogin) {
+            try {
+                workshop->loadAll();
+            } catch (const std::exception& error) {
+                QMessageBox::critical(this, "Ошибка отмены изменений",
+                    QString("Не удалось повторно загрузить сохранённые данные.\n\n%1")
+                        .arg(QString::fromUtf8(error.what())));
+                session.relogin = false;
+                event->ignore();
+                return;
+            }
+        }
+        event->accept();
+        return;
+    }
+
+    session.relogin = false;
+    event->ignore();
 }
 
 void MainWindow::refreshTab(Tab tab) {

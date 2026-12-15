@@ -1,7 +1,5 @@
 #include <QApplication>
-#include <QFileInfo>
 #include <QCoreApplication>
-#include <QStringList>
 #include <QMessageBox>
 #include <QSettings>
 
@@ -17,24 +15,15 @@ int main(int argc, char* argv[]) {
     applyTheme(QSettings("WatchWorkshop", "WatchWorkshop").value("darkTheme", false).toBool());
 
     const QString dataDirectory = QCoreApplication::applicationDirPath() + "/data";
-    const QStringList requiredDataFiles{ "parts.txt", "services.txt" };
-    for (const QString& fileName : requiredDataFiles) {
-        const QString filePath = dataDirectory + "/" + fileName;
-        if (!QFileInfo::exists(filePath)) {
-            QMessageBox::critical(nullptr, "Файлы данных",
-                "Не найден файл данных:\n" + filePath +
-                "\n\nПроверьте, что папка data находится рядом с исполняемым файлом.");
-            return 1;
-        }
-    }
-
     Workshop workshop(dataDirectory.toStdString());
     try {
         workshop.loadAll();
     }
     catch (const WorkshopException& e) {
-        QMessageBox::warning(nullptr, "Загрузка данных",
-            QString::fromUtf8(e.what()) + "\nФайлы данных переименованы в *.bak. Программа продолжит работу с пустыми данными.");
+        QMessageBox::critical(nullptr, "Не удалось загрузить данные",
+            QString::fromUtf8(e.what()) +
+            "\n\nФайлы не переименовывались и не удалялись. Проверьте содержимое папки data и резервные файлы .bak.");
+        return 1;
     }
     workshop.accountManager().ensureDefaultAccount();
 
