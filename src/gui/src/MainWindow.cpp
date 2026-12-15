@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <map>
 #include <vector>
 #include <functional>
@@ -134,6 +133,8 @@ namespace {
         "+ Клиент", "+ Часы", "+ Мастер", "+ Заказ", "+ Деталь", "", "" };
     constexpr int kMaxColumnWidth = 340;
     constexpr double kMasterDailyCapacityHours = 8.0;
+    // Calendar effort estimate, separate from the order deadline in working days.
+    constexpr double kHoursPerDurationUnit = 1.25;
 
     struct CalendarTask {
         const Order* order = nullptr;
@@ -147,6 +148,7 @@ namespace {
     struct CalendarOrderSegment {
         const Order* order = nullptr;
         double hours = 0.0;
+        double remainingHours = 0.0;
     };
 
     struct MasterDayLoad {
@@ -188,7 +190,7 @@ namespace {
                 }
                 const double allocated = std::min(remaining, available);
                 dailyLoad.hours += allocated;
-                dailyLoad.segments.push_back({ task.order, allocated });
+                dailyLoad.segments.push_back({ task.order, allocated, task.remainingHours });
                 remaining -= allocated;
                 schedule.projectedCompletion[task.order->getId()] = day;
                 if (remaining > 0.001) day = nextWorkingDate(day.addDays(1));
@@ -626,7 +628,7 @@ QWidget* MainWindow::buildMasterCalendar(QWidget* parent) {
 
     ui.masterWorkloadTable = new QTableWidget(rightPanel);
     ui.masterWorkloadTable->setColumnCount(4);
-    ui.masterWorkloadTable->setHorizontalHeaderLabels({ "Мастер", "Часы", "Заказов", "План на день" });
+    ui.masterWorkloadTable->setHorizontalHeaderLabels({ "Мастер", "Часы", "Заказов за день", "План на день" });
     ui.masterWorkloadTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     ui.masterWorkloadTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     ui.masterWorkloadTable->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -646,9 +648,10 @@ QWidget* MainWindow::buildMasterCalendar(QWidget* parent) {
         "Голубой — запланирована работа; красный — государственный праздник; серый — выходной или перенос; "
         "зелёный — рабочая суббота по переносу. "
         "Норма одного мастера — 8 часов в рабочий день. Заказы распределяются по ближайшему дедлайну, "
-        "а при равном сроке выше ставятся уже начатые ремонты. Оценка остатка ориентировочная: "
-        "«Принят» — 100%, «На диагностике» — 70%, «В работе» — 35% от расчётной длительности услуг; "
-        "один расчётный рабочий день услуги принят за 8 часов. Праздники отмечены по календарю Беларуси.", rightPanel);
+        "а при равном сроке выше ставятся уже начатые ремонты. Срок заказа считается в рабочих днях отдельно "
+        "от трудозатрат: одна единица расчётной длительности соответствует 1,25 часа работы. Остаток оценивается "
+        "ориентировочно: «Принят» — 100%, «На диагностике» — 70%, «В работе» — 35%. Праздники отмечены "
+        "по календарю Беларуси.", rightPanel);
     legend->setWordWrap(true);
     rightLayout->addWidget(legend);
     rightPanel->setLayout(rightLayout.release());
@@ -676,15 +679,15 @@ void MainWindow::refreshMasterCalendar() {
     const std::string selectedIso = selectedDate.toString(Qt::ISODate).toStdString();
     const QString holiday = QString::fromStdString(dates::nonWorkingDayName(selectedIso));
     ui.masterCalendarCaption->setText(
-        "Календарь загрузки · " + QLocale(QLocale::Russian).toString(selectedDate, "d MMMM yyyy") +
-        " · " + QString::number(kMasterDailyCapacityHours, 'f', 0) + " ч/день" +
+        "План загрузки на " + QLocale(QLocale::Russian).toString(selectedDate, "d MMMM yyyy") +
+        " · норма: " + QString::number(kMasterDailyCapacityHours, 'f', 0) + " ч на мастера в рабочий день" +
         (holiday.isEmpty() ? QString{} : " · " + holiday));
 
     std::vector<CalendarTask> tasks;
     tasks.reserve(static_cast<std::size_t>(workshop->orders.size()));
     for (const Order& order : workshop->orders) {
         if (!order.getMaster() || order.getStatus() >= OrderStatus::Ready) continue;
-        const int durationDays = std::max(1, order.deadlineDays());
+        const int durationUnits = std::max(1, order.deadlineDays());
         double remainingShare = 1.0;
         switch (order.getStatus()) {
         case OrderStatus::Accepted:    remainingShare = 1.0; break;
@@ -693,8 +696,8 @@ void MainWindow::refreshMasterCalendar() {
         case OrderStatus::Ready:
         case OrderStatus::Issued:      continue;
         }
-        const double estimatedHours = std::max(1.0,
-            std::ceil(static_cast<double>(durationDays) * kMasterDailyCapacityHours * remainingShare));
+        const double estimatedHours = std::max(0.5,
+            static_cast<double>(durationUnits) * kHoursPerDurationUnit * remainingShare);
         QDate accepted = QDate::fromString(QString::fromStdString(order.getAcceptDate()), Qt::ISODate);
         QDate due = QDate::fromString(QString::fromStdString(order.plannedDate()), Qt::ISODate);
         if (!accepted.isValid()) accepted = today;
@@ -703,6 +706,17 @@ void MainWindow::refreshMasterCalendar() {
             static_cast<int>(order.getStatus()) });
     }
     const CalendarSchedule schedule = makeCalendarSchedule(std::move(tasks), today);
+    QDate planCompletionDate;
+    for (const auto& [orderId, completionDate] : schedule.projectedCompletion) {
+        static_cast<void>(orderId);
+        if (!planCompletionDate.isValid() || completionDate > planCompletionDate)
+            planCompletionDate = completionDate;
+    }
+    const QString completionLabel = planCompletionDate.isValid()
+        ? QLocale(QLocale::Russian).toString(planCompletionDate, "d MMMM yyyy")
+        : QStringLiteral("нет активных заказов с назначенным мастером");
+    ui.masterCalendarCaption->setText(ui.masterCalendarCaption->text() +
+        "\nПрогноз завершения всех назначенных заказов: " + completionLabel);
 
     const int year = ui.masterCalendar->yearShown();
     const int month = ui.masterCalendar->monthShown();
@@ -807,14 +821,18 @@ void MainWindow::refreshMasterCalendar() {
                 const auto projected = schedule.projectedCompletion.find(order->getId());
                 const bool late = projected != schedule.projectedCompletion.end() && due.isValid() && projected->second > due;
                 const qint64 delayDays = late ? due.daysTo(projected->second) : 0;
+                const QString deadlineText = due.isValid()
+                    ? QLocale(QLocale::Russian).toString(due, "d MMMM yyyy")
+                    : QStringLiteral("не определён");
+                const QString forecastText = projected != schedule.projectedCompletion.end()
+                    ? QLocale(QLocale::Russian).toString(projected->second, "d MMMM yyyy")
+                    : QStringLiteral("не рассчитан");
                 const QString finishNote = late
-                    ? QStringLiteral(" · прогноз: ") +
-                        QLocale(QLocale::Russian).toString(projected->second, "d MMMM") +
-                        QStringLiteral(" (+%1 дн. к сроку)").arg(delayDays)
+                    ? QStringLiteral(" · задержка относительно срока: %1 календ. дн.").arg(delayDays)
                     : QString{};
-                orderLines << QString("№%1 · %2 · %3 ч · срок: %4 · статус: %5%6")
+                orderLines << QString("№%1 · %2 · на день: %3 ч · осталось по оценке: %4 ч · срок: %5 · прогноз завершения: %6 · статус: %7%8")
                     .arg(order->getId()).arg(watch).arg(segment.hours, 0, 'f', 1)
-                    .arg(QLocale(QLocale::Russian).toString(due, "d MMMM"))
+                    .arg(segment.remainingHours, 0, 'f', 1).arg(deadlineText).arg(forecastText)
                     .arg(QString::fromStdString(statusToString(order->getStatus())))
                     .arg(finishNote);
             }
