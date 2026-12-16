@@ -39,9 +39,10 @@ std::string FileStorage::path(const std::string& file) const {
     return (fs::path(dataDir) / file).string();
 }
 
-void FileStorage::writeFile(
-    const std::string& file,
-    const std::function<void(std::ostream&)>& writer) const {
+// Шаблон позволяет вызывать лямбды напрямую без std::function и type erasure.
+// Поток намеренно неконстантный: operator<< изменяет его состояние и флаги.
+template <typename Writer>
+void FileStorage::writeFile(const std::string& file, Writer&& writer) const {
     fs::path temporaryPath(path(file));
     temporaryPath += ".tmp";
 
@@ -50,7 +51,7 @@ void FileStorage::writeFile(
         std::ofstream out(temporaryPath, std::ios::out | std::ios::trunc);
         if (!out) throw FileCorruptedException(file + " (не удалось открыть временный файл)");
 
-        writer(out);
+        std::forward<Writer>(writer)(out);
         out.flush();
         if (!out) throw FileCorruptedException(file + " (ошибка записи временного файла)");
 
@@ -151,7 +152,7 @@ void FileStorage::commitFile(const std::string& file) const {
 
 template <typename T, typename C>
 void FileStorage::save(const Repository<T, C>& repo, const std::string& file) const {
-    writeFile(file, [&repo](std::ostream& out) {
+    writeFile(file, [&repo](auto& out) {
         out << repo.size() << '\n';
         for (const T& item : repo) out << item;
     });
@@ -208,17 +209,17 @@ void FileStorage::saveAll(const Workshop& w) const {
     save(w.orders, ordersFile);
     save(w.accounts, accountsFile);
     save(w.actionLog, logFile);
-    writeFile(servicesFile, [](std::ostream& out) {
+    writeFile(servicesFile, [](auto& out) {
         ServiceCatalog::writeAll(out);
     });
 
-    writeFile(partRequestsFile, [&w](std::ostream& out) {
+    writeFile(partRequestsFile, [&w](auto& out) {
         out << w.partRequests.size() << '\n';
         for (const PartRequest& request : w.partRequests)
             out << request.orderId << ' ' << request.partId << '\n';
     });
 
-    writeFile(notificationsFile, [&w](std::ostream& out) {
+    writeFile(notificationsFile, [&w](auto& out) {
         out << w.notifications.size() << '\n';
         for (const MasterNotification& notification : w.notifications)
             out << notification.masterId << ' ' << std::quoted(notification.message) << '\n';
@@ -261,7 +262,7 @@ void FileStorage::loadServiceCatalog() const {
     ServiceCatalog::setAllTemplates(std::move(merged));
 
     // При миграции старого формата также сохраняем прежний файл как .bak.
-    writeFile(servicesFile, [](std::ostream& migrated) {
+    writeFile(servicesFile, [](auto& migrated) {
         ServiceCatalog::writeAll(migrated);
     });
 }
