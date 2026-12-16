@@ -1,4 +1,6 @@
 #pragma once
+#include <functional>
+#include <iosfwd>
 #include <string>
 
 #include "Repository.h"
@@ -21,6 +23,11 @@ private:
 
     template <typename T, typename C>
     void load(Repository<T, C>& repo, const std::string& file) const;
+
+    void writeFile(const std::string& file,
+        const std::function<void(std::ostream&)>& writer) const;
+    void backupFile(const std::string& file) const;
+    void commitFile(const std::string& file) const;
 
     std::string path(const std::string& file) const;
     void restoreBackups() const;

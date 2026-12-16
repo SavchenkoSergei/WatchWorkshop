@@ -5,6 +5,7 @@
 #include <fstream>
 #include <optional>
 #include <iomanip>
+#include <system_error>
 #include <utility>
 
 #include "Exceptions.h"
@@ -38,13 +39,122 @@ std::string FileStorage::path(const std::string& file) const {
     return (fs::path(dataDir) / file).string();
 }
 
+void FileStorage::writeFile(
+    const std::string& file,
+    const std::function<void(std::ostream&)>& writer) const {
+    fs::path temporaryPath(path(file));
+    temporaryPath += ".tmp";
+
+    // Сначала полностью формируем новый файл, не затрагивая текущий.
+    try {
+        std::ofstream out(temporaryPath, std::ios::out | std::ios::trunc);
+        if (!out) throw FileCorruptedException(file + " (не удалось открыть временный файл)");
+
+        writer(out);
+        out.flush();
+        if (!out) throw FileCorruptedException(file + " (ошибка записи временного файла)");
+
+        out.close();
+        if (!out) throw FileCorruptedException(file + " (ошибка закрытия временного файла)");
+    } catch (...) {
+        std::error_code cleanupError;
+        fs::remove(temporaryPath, cleanupError);
+        throw;
+    }
+
+    // Резервная копия создаётся только после успешной записи нового содержимого.
+    try {
+        backupFile(file);
+        commitFile(file);
+    } catch (...) {
+        std::error_code cleanupError;
+        fs::remove(temporaryPath, cleanupError);
+        throw;
+    }
+}
+
+void FileStorage::backupFile(const std::string& file) const {
+    const fs::path currentPath(path(file));
+    std::error_code ec;
+    const bool currentExists = fs::exists(currentPath, ec);
+    if (ec)
+        throw FileCorruptedException(currentPath.string() + ": " + ec.message());
+    if (!currentExists) return;
+
+    fs::path backupPath(currentPath);
+    backupPath += ".bak";
+
+    ec.clear();
+    fs::copy_file(currentPath, backupPath, fs::copy_options::overwrite_existing, ec);
+    if (ec)
+        throw FileCorruptedException("не удалось создать резервную копию " +
+            backupPath.filename().string() + ": " + ec.message());
+}
+
+void FileStorage::commitFile(const std::string& file) const {
+    fs::path currentPath(path(file));
+    fs::path temporaryPath(currentPath);
+    temporaryPath += ".tmp";
+
+    std::error_code ec;
+    fs::rename(temporaryPath, currentPath, ec);
+    if (!ec) return; // На POSIX rename атомарно заменяет существующий файл.
+
+    // На платформах, где rename не заменяет существующий файл, используем
+    // резервную копию для безопасного отката, если финальное переименование не удастся.
+    std::error_code existsError;
+    const bool currentExists = fs::exists(currentPath, existsError);
+    if (existsError) {
+        throw FileCorruptedException(currentPath.string() + ": " + existsError.message());
+    }
+    if (!currentExists) {
+        throw FileCorruptedException(file + " (не удалось установить новый файл: " +
+            ec.message() + ")");
+    }
+
+    ec.clear();
+    fs::remove(currentPath, ec);
+    if (ec)
+        throw FileCorruptedException(file + " (не удалось заменить старый файл: " +
+            ec.message() + ")");
+
+    ec.clear();
+    fs::rename(temporaryPath, currentPath, ec);
+    if (!ec) return;
+
+    const std::string commitError = ec.message();
+    fs::path backupPath(currentPath);
+    backupPath += ".bak";
+
+    std::error_code restoreError;
+    const bool backupExists = fs::exists(backupPath, restoreError);
+    bool restored = false;
+    if (!restoreError && backupExists) {
+        fs::copy_file(backupPath, currentPath, fs::copy_options::overwrite_existing, restoreError);
+        restored = !restoreError;
+    }
+
+    std::error_code cleanupError;
+    fs::remove(temporaryPath, cleanupError);
+
+    if (restoreError) {
+        throw FileCorruptedException(file + " (ошибка замены: " + commitError +
+            "; не удалось восстановить исходный файл из .bak: " + restoreError.message() + ")");
+    }
+    if (!restored) {
+        throw FileCorruptedException(file + " (не удалось установить новый файл: " +
+            commitError + "; резервная копия для отката не найдена)");
+    }
+    throw FileCorruptedException(file + " (не удалось установить новый файл: " +
+        commitError + "; исходный файл восстановлен из .bak)");
+}
+
 template <typename T, typename C>
 void FileStorage::save(const Repository<T, C>& repo, const std::string& file) const {
-    std::ofstream out(path(file));
-    if (!out) throw FileCorruptedException(file);
-    out << repo.size() << '\n';
-    for (const T& item : repo) out << item;
-    if (!out) throw FileCorruptedException(file);
+    writeFile(file, [&repo](std::ostream& out) {
+        out << repo.size() << '\n';
+        for (const T& item : repo) out << item;
+    });
 }
 
 template <typename T, typename C>
@@ -98,29 +208,21 @@ void FileStorage::saveAll(const Workshop& w) const {
     save(w.orders, ordersFile);
     save(w.accounts, accountsFile);
     save(w.actionLog, logFile);
-    {
-        std::ofstream out(path(servicesFile));
-        if (!out) throw FileCorruptedException(servicesFile);
+    writeFile(servicesFile, [](std::ostream& out) {
         ServiceCatalog::writeAll(out);
-        if (!out) throw FileCorruptedException(servicesFile);
-    }
+    });
 
-    {
-        std::ofstream out(path(partRequestsFile));
-        if (!out) throw FileCorruptedException(partRequestsFile);
+    writeFile(partRequestsFile, [&w](std::ostream& out) {
         out << w.partRequests.size() << '\n';
         for (const PartRequest& request : w.partRequests)
             out << request.orderId << ' ' << request.partId << '\n';
-        if (!out) throw FileCorruptedException(partRequestsFile);
-    }
-    {
-        std::ofstream out(path(notificationsFile));
-        if (!out) throw FileCorruptedException(notificationsFile);
+    });
+
+    writeFile(notificationsFile, [&w](std::ostream& out) {
         out << w.notifications.size() << '\n';
         for (const MasterNotification& notification : w.notifications)
             out << notification.masterId << ' ' << std::quoted(notification.message) << '\n';
-        if (!out) throw FileCorruptedException(notificationsFile);
-    }
+    });
 }
 
 void FileStorage::clearWorkshop(Workshop& workshop) const {
@@ -158,10 +260,10 @@ void FileStorage::loadServiceCatalog() const {
         merged.emplace_back(item);
     ServiceCatalog::setAllTemplates(std::move(merged));
 
-    std::ofstream migrated(path(servicesFile), std::ios::trunc);
-    if (!migrated) throw FileCorruptedException(servicesFile);
-    ServiceCatalog::writeAll(migrated);
-    if (!migrated) throw FileCorruptedException(servicesFile);
+    // При миграции старого формата также сохраняем прежний файл как .bak.
+    writeFile(servicesFile, [](std::ostream& migrated) {
+        ServiceCatalog::writeAll(migrated);
+    });
 }
 
 void FileStorage::loadPartRequests(Workshop& workshop) const {
