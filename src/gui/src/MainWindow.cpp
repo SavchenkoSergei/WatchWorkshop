@@ -171,7 +171,7 @@ namespace {
                 dayLoad.segments.reserve(plannedDay.segments.size());
                 for (const PlannedWorkSegment& segment : plannedDay.segments) {
                     const Order& order = orders.findById(segment.orderId);
-                    dayLoad.segments.push_back({ &order, segment.hours, segment.remainingHours });
+                    dayLoad.segments.emplace_back(&order, segment.hours, segment.remainingHours);
                 }
             }
         }
@@ -310,8 +310,8 @@ namespace {
             for (const CalendarOrderSegment& segment : dayLoad->segments)
                 lines << formatCalendarOrderLine(segment, schedule);
         }
-        const auto waitingIt = schedule.waitingForPartsByMaster.find(masterId);
-        if (waitingIt != schedule.waitingForPartsByMaster.end() && !waitingIt->second.empty()) {
+        if (const auto waitingIt = schedule.waitingForPartsByMaster.find(masterId);
+            waitingIt != schedule.waitingForPartsByMaster.end() && !waitingIt->second.empty()) {
             QStringList orderIds;
             for (const int orderId : waitingIt->second) orderIds << QString::number(orderId);
             lines << QStringLiteral("Приостановлены из-за деталей: №") + orderIds.join(QStringLiteral(", №"));
@@ -388,7 +388,7 @@ MainWindow::MainWindow(Workshop* workshop, Role role, int accountId, const QStri
     for (int i = 0; i < 6; ++i) fitColumns(static_cast<Tab>(i));
 
     if (allowed(Staff)) {
-        const QString path = QString::fromStdString(workshop->getDataDir());
+        const QString path = QString::fromStdString(workshop->persistence().getDataDir());
         statusBar()->showMessage("Данные сохраняются в папку: " + QDir::toNativeSeparators(path));
     }
 
@@ -405,7 +405,7 @@ MainWindow::MainWindow(Workshop* workshop, Role role, int accountId, const QStri
     ui.timer->start(60 * 1000);
 
     if (session.role == Role::Master && session.masterId != 0) {
-        const auto notifications = workshop->takeNotifications(session.masterId);
+        const auto notifications = workshop->partReservations().takeNotifications(session.masterId);
         if (!notifications.empty()) {
             QString message;
             for (const std::string& notification : notifications)
@@ -704,7 +704,7 @@ void MainWindow::createMenus() {
         save->setShortcut(QKeySequence::Save);
         connect(save, &QAction::triggered, this, [this] {
             runGuarded(this, [this] {
-                workshop->saveAll();
+                workshop->persistence().saveAll(*workshop);
                 statusBar()->showMessage("Данные сохранены", 3000);
                 });
             });
@@ -824,15 +824,18 @@ void MainWindow::refreshMasterCalendar() {
     for (const Order& order : workshop->orders) {
         if (!order.getMaster() || order.getStatus() >= OrderStatus::Ready ||
             !workshop->isWaitingForParts(order.getId())) continue;
-        schedule.waitingForPartsByMaster[order.getMaster()->getId()].push_back(order.getId());
+        schedule.waitingForPartsByMaster[order.getMaster()->getId()].emplace_back(order.getId());
         ++schedule.waitingOrderCount;
     }
     const QDate completionDate = planCompletionDate(schedule);
-    const QString completionLabel = completionDate.isValid()
-        ? QLocale(QLocale::Russian).toString(completionDate, "d MMMM yyyy")
-        : (schedule.waitingOrderCount > 0
-            ? QStringLiteral("нет заказов, доступных для планирования")
-            : QStringLiteral("нет активных заказов с назначенным мастером"));
+    QString completionLabel;
+    if (completionDate.isValid()) {
+        completionLabel = QLocale(QLocale::Russian).toString(completionDate, "d MMMM yyyy");
+    } else if (schedule.waitingOrderCount > 0) {
+        completionLabel = QStringLiteral("нет заказов, доступных для планирования");
+    } else {
+        completionLabel = QStringLiteral("нет активных заказов с назначенным мастером");
+    }
     const QString selectedDateLabel =
         QLocale(QLocale::Russian).toString(selectedDate, "d MMMM yyyy");
     const QString dayNote = holiday.isEmpty() ? QString{} : " · " + holiday;
@@ -871,7 +874,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 
     if (prompt.clickedButton() == saveButton) {
         try {
-            workshop->saveAll();
+            workshop->persistence().saveAll(*workshop);
             event->accept();
         } catch (const FileCorruptedException& error) {
             QMessageBox::critical(this, "Ошибка сохранения",
@@ -886,7 +889,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     if (prompt.clickedButton() == discardButton) {
         if (session.relogin) {
             try {
-                workshop->loadAll();
+                workshop->persistence().loadAll(*workshop);
             } catch (const FileCorruptedException& error) {
                 QMessageBox::critical(this, "Ошибка отмены изменений",
                     QString("Не удалось повторно загрузить сохранённые данные.\n\n%1")

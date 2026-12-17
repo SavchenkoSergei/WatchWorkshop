@@ -17,7 +17,7 @@ int main(int argc, char* argv[]) {
     const QString dataDirectory = QCoreApplication::applicationDirPath() + "/data";
     Workshop workshop(dataDirectory.toStdString());
     try {
-        workshop.loadAll();
+        workshop.persistence().loadAll(workshop);
     }
     catch (const WorkshopException& e) {
         QMessageBox::critical(nullptr, "Не удалось загрузить данные",

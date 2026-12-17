@@ -14,9 +14,9 @@
 #include "Workshop.h"
 
 OrderDialog::OrderDialog(const Choices& clients, const Choices& watches, const Choices& masters,
-    bool serviceOnly, QWidget* parent, int preselectedClientId,
-    int preselectedWatchId, const Workshop* workshopContext)
-    : QDialog(parent), allWatches(watches), serviceOnly(serviceOnly), workshopContext(workshopContext) {
+    bool serviceOnly, QWidget* parent, OrderDialogContext context)
+    : QDialog(parent), allWatches(watches), serviceOnly(serviceOnly),
+      workshopContext(context.workshopContext) {
     setWindowTitle(serviceOnly ? "Добавление услуги" : "Новый заказ");
     setMinimumWidth(460);
     form = new QFormLayout(this);
@@ -76,14 +76,14 @@ OrderDialog::OrderDialog(const Choices& clients, const Choices& watches, const C
             [this] { refillWatches(); });
         connect(watchBox, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this] { refillServices(); });
-        if (preselectedClientId != 0) {
-            if (int index = clientBox->findData(preselectedClientId); index >= 0) {
+        if (context.preselectedClientId != 0) {
+            if (int index = clientBox->findData(context.preselectedClientId); index >= 0) {
                 clientBox->setCurrentIndex(index);
             }
         }
         refillWatches();
-        if (preselectedWatchId != 0) {
-            if (int index = watchBox->findData(preselectedWatchId); index >= 0) {
+        if (context.preselectedWatchId != 0) {
+            if (int index = watchBox->findData(context.preselectedWatchId); index >= 0) {
                 watchBox->setCurrentIndex(index);
             }
         }

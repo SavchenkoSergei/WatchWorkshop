@@ -9,18 +9,22 @@ PartTableModel::PartTableModel(PartRepo& repo, Workshop& workshop, QObject* pare
 
 namespace {
 
+QString partQueueForecast(const PartQueueEntry& entry) {
+    if (entry.waitingForOtherParts)
+        return QStringLiteral("после резервирования остальных деталей");
+    if (entry.masterName == "Не назначен")
+        return QStringLiteral("после назначения мастера");
+    if (entry.plannedDate.empty()) return QStringLiteral("не рассчитан");
+    return QString::fromStdString(entry.plannedDate);
+}
+
 QString partQueueTooltip(const Part& part, const Workshop& workshop) {
-    const auto queue = workshop.getPartQueue(part.getId());
+    const auto queue = workshop.partReservations().getPartQueue(part.getId());
     if (queue.empty()) return QString("Нет активных резервов и ожидающих запросов");
 
     QStringList details;
     for (const PartQueueEntry& entry : queue) {
-        const QString forecast = entry.waitingForOtherParts
-            ? QStringLiteral("после резервирования остальных деталей")
-            : (entry.masterName == "Не назначен"
-                ? QStringLiteral("после назначения мастера")
-                : (entry.plannedDate.empty() ? QStringLiteral("не рассчитан")
-                    : QString::fromStdString(entry.plannedDate)));
+        const QString forecast = partQueueForecast(entry);
         const QString forecastLabel = entry.allocated
             ? QStringLiteral("прогноз")
             : QStringLiteral("ориентир после поступления детали");
@@ -36,7 +40,7 @@ QString partQueueTooltip(const Part& part, const Workshop& workshop) {
 }
 
 QString partQueueSummary(const Part& part, const Workshop& workshop) {
-    const auto queue = workshop.getPartQueue(part.getId());
+    const auto queue = workshop.partReservations().getPartQueue(part.getId());
     QStringList reserved;
     QStringList waiting;
     for (const PartQueueEntry& entry : queue) {

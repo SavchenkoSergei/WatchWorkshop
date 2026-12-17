@@ -218,7 +218,8 @@ void FileStorage::saveAll(const Workshop& w) const {
     writeFile(partRequestsFile, [&w](auto& out) {
         out << "PART_REQUESTS_V3 " << w.partRequests.size() << '\n';
         for (const PartRequest& request : w.partRequests)
-            out << request.orderId << ' ' << request.partId << ' ' << request.allocated << ' ' << request.consumed << '\n';
+            out << request.orderId << ' ' << request.partId << ' ' << static_cast<int>(request.allocated)
+                << ' ' << static_cast<int>(request.consumed) << '\n';
     });
 
     writeFile(notificationsFile, [&w](auto& out) {
@@ -269,71 +270,95 @@ void FileStorage::loadServiceCatalog() const {
     });
 }
 
-void FileStorage::loadPartRequests(Workshop& workshop) const {
-    std::ifstream input(path(partRequestsFile));
-    if (input) {
-        std::string firstToken;
-        if (!(input >> firstToken)) throw FileCorruptedException(partRequestsFile);
-        const bool version3 = firstToken == "PART_REQUESTS_V3";
-        const bool version2 = firstToken == "PART_REQUESTS_V2" || version3;
-        std::size_t count = 0;
-        if (version2) {
-            if (!(input >> count)) throw FileCorruptedException(partRequestsFile);
-        } else {
-            const auto [end, error] = std::from_chars(firstToken.data(),
-                firstToken.data() + firstToken.size(), count);
-            if (error != std::errc{} || end != firstToken.data() + firstToken.size())
-                throw FileCorruptedException(partRequestsFile);
-        }
-        if (count > 100000) throw FileCorruptedException(partRequestsFile);
+namespace {
 
-        for (std::size_t index = 0; index < count; ++index) {
-            PartRequest request;
-            if (!(input >> request.orderId >> request.partId))
-                throw FileCorruptedException(partRequestsFile);
-            if (version2 && !(input >> request.allocated))
-                throw FileCorruptedException(partRequestsFile);
-            if (version3 && !(input >> request.consumed))
-                throw FileCorruptedException(partRequestsFile);
+int partRequestVersion(const std::string& token) {
+    if (token == "PART_REQUESTS_V3") return 3;
+    if (token == "PART_REQUESTS_V2") return 2;
+    return 1;
+}
 
-            const auto orderIt = workshop.orders.findIf([orderId = request.orderId](const Order& order) {
-                return order.getId() == orderId;
-            });
-            const bool partExists = workshop.parts.findIf([partId = request.partId](const Part& part) {
-                return part.getId() == partId;
-            }) != workshop.parts.end();
-            if (orderIt != workshop.orders.end() && partExists) {
-                // V2 did not store whether an individual component had been installed.
-                // Do not infer this from InProgress: a started repair may still contain
-                // unused reservations. The master can now confirm installation explicitly.
-                if (version2 && !version3)
-                    request.consumed = request.allocated && orderIt->getStatus() >= OrderStatus::Ready;
-                workshop.partRequests.emplace_back(request);
-            }
-        }
+std::size_t readPartRequestCount(std::istream& input, const std::string& token, int version) {
+    std::size_t count = 0;
+    if (version >= 2) {
+        if (!(input >> count)) throw FileCorruptedException("part_requests.txt");
+    } else {
+        const auto [end, error] = std::from_chars(token.data(), token.data() + token.size(), count);
+        if (error != std::errc{} || end != token.data() + token.size())
+            throw FileCorruptedException("part_requests.txt");
     }
+    if (count > 100000) throw FileCorruptedException("part_requests.txt");
+    return count;
+}
 
-    // Older versions stored only waiting requests, and the very first versions
-    // had no part_requests.txt at all. Reconstruct allocated reservations from
-    // each order's persisted part list. A started repair does not prove that
-    // every reserved component has already been installed.
-    for (const Order& order : workshop.orders) {
+bool partRequestReferencesExist(const PartRequest& request,
+    const OrderRepo& orders, const PartRepo& parts) {
+    const auto order = orders.findIf([orderId = request.orderId](const Order& item) {
+        return item.getId() == orderId;
+    });
+    if (order == orders.end()) return false;
+    return parts.findIf([partId = request.partId](const Part& item) {
+        return item.getId() == partId;
+    }) != parts.end();
+}
+
+PartRequest readPartRequest(std::istream& input, int version) {
+    PartRequest request;
+    if (!(input >> request.orderId >> request.partId))
+        throw FileCorruptedException("part_requests.txt");
+    if (version >= 2 && !(input >> request.allocated))
+        throw FileCorruptedException("part_requests.txt");
+    if (version >= 3 && !(input >> request.consumed))
+        throw FileCorruptedException("part_requests.txt");
+    return request;
+}
+
+void readPartRequestRecords(std::istream& input, std::vector<PartRequest>& requests,
+    const OrderRepo& orders, const PartRepo& parts) {
+    std::string token;
+    if (!(input >> token)) throw FileCorruptedException("part_requests.txt");
+    const int version = partRequestVersion(token);
+    const std::size_t count = readPartRequestCount(input, token, version);
+    for (std::size_t index = 0; index < count; ++index) {
+        PartRequest request = readPartRequest(input, version);
+        if (!partRequestReferencesExist(request, orders, parts)) continue;
+        if (version == 2) {
+            const auto order = orders.findById(request.orderId);
+            request.consumed = request.allocated && order.getStatus() >= OrderStatus::Ready;
+        }
+        requests.emplace_back(request);
+    }
+}
+
+void restorePartRequestsFromOrders(const OrderRepo& orders, std::vector<PartRequest>& requests) {
+    for (const Order& order : orders) {
         for (const Part* part : order.getUsedParts()) {
-            const auto existing = std::ranges::find_if(workshop.partRequests,
-                [&order, part](const PartRequest& request) {
-                    return request.orderId == order.getId() && request.partId == part->getId();
-                });
-            if (existing != workshop.partRequests.end()) {
-                // In legacy files an allocated component may not have had its own
-                // reservation record. The presence in usedParts is authoritative.
+            const auto existing = std::ranges::find_if(requests, [&order, part](const PartRequest& request) {
+                return request.orderId == order.getId() && request.partId == part->getId();
+            });
+            if (existing != requests.end()) {
+                // The order's persisted part list is authoritative for allocation.
                 existing->allocated = true;
-                if (order.getStatus() >= OrderStatus::Ready) existing->consumed = true;
-            } else if (order.getStatus() < OrderStatus::Ready) {
-                workshop.partRequests.push_back({ order.getId(), part->getId(), true,
-                    order.getStatus() >= OrderStatus::Ready });
+                existing->consumed = existing->consumed || order.getStatus() >= OrderStatus::Ready;
+                continue;
+            }
+            if (order.getStatus() < OrderStatus::Ready) {
+                requests.emplace_back(PartRequest{ order.getId(), part->getId(), true, false });
             }
         }
     }
+}
+
+} // namespace
+
+void FileStorage::loadPartRequests(Workshop& workshop) const {
+    if (std::ifstream input(path(partRequestsFile)); input) {
+        readPartRequestRecords(input, workshop.partRequests, workshop.orders, workshop.parts);
+    }
+    // Older versions stored only waiting requests (or no request file). Recover
+    // reservations from the order's persisted part list without assuming that
+    // every part of a started repair was already installed.
+    restorePartRequestsFromOrders(workshop.orders, workshop.partRequests);
 }
 
 void FileStorage::loadNotifications(Workshop& workshop) const {

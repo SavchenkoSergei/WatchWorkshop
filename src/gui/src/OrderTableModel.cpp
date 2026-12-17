@@ -71,7 +71,9 @@ QVariant OrderTableModel::displayText(const Order& o, const std::string& planned
     }
     case 5: return QString::fromStdString(statusToString(o.getStatus()));
     case 6: return QString::fromStdString(o.getAcceptDate());
-    case 7: return plannedDate.empty() ? (finished ? QStringLiteral("—") : QStringLiteral("не рассчитана")) : QString::fromStdString(plannedDate);
+    case 7:
+        if (!plannedDate.empty()) return QString::fromStdString(plannedDate);
+        return finished ? QStringLiteral("—") : QStringLiteral("не рассчитана");
     case 8: return QString::number(o.estimatedLaborHours(), 'f', 2);
     case 9:
         if (finished || plannedDate.empty()) return QString("—");

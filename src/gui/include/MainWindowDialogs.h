@@ -29,6 +29,7 @@ private:
     void changePasswordDialog();
     void applyOrderActionImpl(int mode, int orderId, int value);
     void addPartToOrderImpl(int orderId);
+    void markPartConsumedImpl(int orderId);
 
     MainWindow& mainWindow;
 };

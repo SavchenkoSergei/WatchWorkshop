@@ -83,61 +83,81 @@ public:
         return os << '\n';
     }
 
-    friend std::istream& operator>>(std::istream& is, Order& o) {
+    friend std::istream& operator>>(std::istream& is, Order& order) {
         std::string firstToken;
         if (!(is >> firstToken)) return is;
-        const int serializationVersion = firstToken == "ORDER_V4" ? 4 :
-            (firstToken == "ORDER_V3" ? 3 : (firstToken == "ORDER_V2" ? 2 : 1));
-        if (serializationVersion >= 2) {
-            if (!(is >> o.id)) return is;
-        } else {
-            const auto [end, error] = std::from_chars(firstToken.data(),
-                firstToken.data() + firstToken.size(), o.id);
-            if (error != std::errc{} || end != firstToken.data() + firstToken.size()) {
-                is.setstate(std::ios::failbit);
-                return is;
-            }
-        }
-        int st = 0;
-        std::size_t n = 0;
-        if (!(is >> o.links.clientId >> o.links.watchId >> o.links.masterId
-            >> std::quoted(o.acceptDate) >> std::quoted(o.issueDate) >> st)) return is;
-        if (serializationVersion >= 4) {
-            if (!(is >> o.workStarted >> n)) return is;
-        } else {
-            o.workStarted = st >= std::to_underlying(OrderStatus::InProgress);
-            if (!(is >> n)) return is;
-        }
-        if (st < 0 || st > std::to_underlying(OrderStatus::Issued)) {
-            is.setstate(std::ios::failbit);
-            return is;
-        }
-        if (n > 1000) {
-            is.setstate(std::ios::failbit);
-            return is;
-        }
-        o.status = static_cast<OrderStatus>(st);
-        if (o.status >= OrderStatus::InProgress) o.workStarted = true;
-        o.services.clear();
-        for (std::size_t i = 0; i < n; ++i) {
-            auto s = Service::read(is, serializationVersion);
-            if (!s) {
-                is.setstate(std::ios::failbit);
-                return is;
-            }
-            o.services.push_back(std::move(s));
-        }
-        if (!(is >> n)) return is;
-        if (n > 100000) {
-            is.setstate(std::ios::failbit);
-            return is;
-        }
-        o.links.partIds.assign(n, 0);
-        for (int& id : o.links.partIds) is >> id;
-        return is;
+        return order.readFrom(is, firstToken, serializationVersion(firstToken));
     }
 
 private:
+    static int serializationVersion(const std::string& token) {
+        if (token == "ORDER_V4") return 4;
+        if (token == "ORDER_V3") return 3;
+        if (token == "ORDER_V2") return 2;
+        return 1;
+    }
+
+    bool readId(std::istream& is, const std::string& firstToken, int version) {
+        if (version >= 2) return static_cast<bool>(is >> id);
+        const auto [end, error] = std::from_chars(firstToken.data(),
+            firstToken.data() + firstToken.size(), id);
+        if (error == std::errc{} && end == firstToken.data() + firstToken.size()) return true;
+        is.setstate(std::ios::failbit);
+        return false;
+    }
+
+    bool readHeader(std::istream& is, int version, int& statusValue, std::size_t& serviceCount) {
+        if (!(is >> links.clientId >> links.watchId >> links.masterId
+            >> std::quoted(acceptDate) >> std::quoted(issueDate) >> statusValue)) return false;
+        if (version >= 4) return static_cast<bool>(is >> workStarted >> serviceCount);
+        workStarted = statusValue >= std::to_underlying(OrderStatus::InProgress);
+        return static_cast<bool>(is >> serviceCount);
+    }
+
+    bool readServices(std::istream& is, std::size_t serviceCount, int version) {
+        services.clear();
+        for (std::size_t index = 0; index < serviceCount; ++index) {
+            auto service = Service::read(is, version);
+            if (!service) {
+                is.setstate(std::ios::failbit);
+                return false;
+            }
+            services.push_back(std::move(service));
+        }
+        return true;
+    }
+
+    bool readPartIds(std::istream& is) {
+        std::size_t partCount = 0;
+        if (!(is >> partCount)) return false;
+        if (partCount > 100000) {
+            is.setstate(std::ios::failbit);
+            return false;
+        }
+        links.partIds.assign(partCount, 0);
+        for (int& partId : links.partIds) {
+            if (!(is >> partId)) return false;
+        }
+        return true;
+    }
+
+    std::istream& readFrom(std::istream& is, const std::string& firstToken, int version) {
+        if (!readId(is, firstToken, version)) return is;
+        int statusValue = 0;
+        std::size_t serviceCount = 0;
+        if (!readHeader(is, version, statusValue, serviceCount)) return is;
+        if (statusValue < 0 || statusValue > std::to_underlying(OrderStatus::Issued) ||
+            serviceCount > 1000) {
+            is.setstate(std::ios::failbit);
+            return is;
+        }
+        status = static_cast<OrderStatus>(statusValue);
+        if (status >= OrderStatus::InProgress) workStarted = true;
+        if (!readServices(is, serviceCount, version)) return is;
+        readPartIds(is);
+        return is;
+    }
+
     int id = 0;
     Client* client = nullptr;
     Watch* watch = nullptr;

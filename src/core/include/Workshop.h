@@ -34,32 +34,9 @@ struct PartRequest {
     bool consumed = false;  // true: installed; consumed parts are not returned on cancellation.
 };
 
-enum class PartRemovalDisposition {
-    ReturnToStock,
-    WriteOff
-};
-
 struct MasterNotification {
     int masterId = 0;
     std::string message;
-};
-
-struct PartRequestResult {
-    bool allocatedToCurrentOrder = false;
-    int allocatedOrderId = 0;
-    int waitingRequests = 0;
-    bool orderStillWaitingForParts = false;
-};
-
-struct PartQueueEntry {
-    int orderId = 0;
-    std::string masterName;
-    // For a waiting request this is a conditional projection assuming the
-    // requested part arrives now; it is not shown as the customer's due date.
-    std::string plannedDate;
-    std::string status;
-    bool allocated = false;
-    bool waitingForOtherParts = false;
 };
 
 // A single order segment assigned to a master's working day.
@@ -130,21 +107,14 @@ public:
     void takeOrder(int orderId);
     void addService(int orderId, std::shared_ptr<Service> service);
     void removeService(int orderId, std::size_t serviceIndex);
-    void addUsedPart(int orderId, int partId);
-    PartRequestResult requestPartForOrder(int orderId, int partId);
-    std::vector<PartQueueEntry> getPartQueue(int partId) const;
-    std::vector<std::string> takeNotifications(int masterId);
-    void removeUsedPart(int orderId, int partId, PartRemovalDisposition disposition);
-    void markPartConsumed(int orderId, int partId);
 
     void changeStatus(int orderId, OrderStatus newStatus);
     static bool isStatusAllowed(Role actor, OrderStatus current, OrderStatus next);
 
     AccountManager& accountManager() { return accountManager_; }
-
-    const std::string& getDataDir() const { return storage.getDataDir(); }
-    void saveAll() const { storage.saveAll(*this); }
-    void loadAll() { storage.loadAll(*this); }
+    PartReservationManager& partReservations() { return partReservationManager; }
+    const PartReservationManager& partReservations() const { return partReservationManager; }
+    FileStorage& persistence() { return storage; }
 
 private:
     ClientRepo clients;

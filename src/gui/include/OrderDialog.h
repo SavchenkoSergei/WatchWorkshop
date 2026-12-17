@@ -14,12 +14,17 @@ class QLabel;
 class QSpinBox;
 class Workshop;
 
+struct OrderDialogContext {
+    int preselectedClientId = 0;
+    int preselectedWatchId = 0;
+    const Workshop* workshopContext = nullptr;
+};
+
 class OrderDialog : public QDialog {
 public:
     OrderDialog(const Choices& clients, const Choices& watches, const Choices& masters,
                 bool serviceOnly = false, QWidget* parent = nullptr,
-                int preselectedClientId = 0, int preselectedWatchId = 0,
-                const Workshop* workshopContext = nullptr);
+                OrderDialogContext context = {});
 
     int getClientId() const;
     int getWatchId() const;

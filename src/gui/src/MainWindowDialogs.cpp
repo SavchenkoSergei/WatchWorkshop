@@ -89,28 +89,8 @@ public:
         table_->setSelectionBehavior(QAbstractItemView::SelectRows);
         table_->setSelectionMode(QAbstractItemView::SingleSelection);
         table_->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
-        connect(table_, &QTableWidget::cellChanged, this, [this](int row, int column) {
-            if (row < 0 || row >= static_cast<int>(templates_.size())) return;
-            if (column == 5) {
-                bool valid = false;
-                const double hours = table_->item(row, column)->text().toDouble(&valid);
-                if (!valid || !std::isfinite(hours) || hours < 0.25 || hours > 80.0) {
-                    QMessageBox::warning(this, "Проверка", "Трудозатраты должны быть от 0,25 до 80 часов.");
-                    refreshTable();
-                    return;
-                }
-                templates_[static_cast<std::size_t>(row)].estimatedLaborHours = hours;
-            } else if (column == 6) {
-                bool valid = false;
-                const int days = table_->item(row, column)->text().toInt(&valid);
-                if (!valid || days < 0 || days > 365) {
-                    QMessageBox::warning(this, "Проверка", "Технологический срок должен быть от 0 до 365 рабочих дней.");
-                    refreshTable();
-                    return;
-                }
-                templates_[static_cast<std::size_t>(row)].minimumTechnologyDays = days;
-            }
-        });
+        connect(table_, &QTableWidget::cellChanged, this,
+            [this](int row, int column) { handleCellChanged(row, column); });
         table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
         table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
         for (int column = 2; column < 7; ++column)
@@ -165,6 +145,30 @@ public:
     const std::vector<ServiceTemplate>& templates() const { return templates_; }
 
 private:
+    void handleCellChanged(int row, int column) {
+        if (row < 0 || row >= static_cast<int>(templates_.size())) return;
+        if (column == 5) {
+            bool valid = false;
+            const double hours = table_->item(row, column)->text().toDouble(&valid);
+            if (!valid || !std::isfinite(hours) || hours < 0.25 || hours > 80.0) {
+                QMessageBox::warning(this, "Проверка", "Трудозатраты должны быть от 0,25 до 80 часов.");
+                refreshTable();
+                return;
+            }
+            templates_[static_cast<std::size_t>(row)].estimatedLaborHours = hours;
+            return;
+        }
+        if (column != 6) return;
+        bool valid = false;
+        const int days = table_->item(row, column)->text().toInt(&valid);
+        if (!valid || days < 0 || days > 365) {
+            QMessageBox::warning(this, "Проверка", "Технологический срок должен быть от 0 до 365 рабочих дней.");
+            refreshTable();
+            return;
+        }
+        templates_[static_cast<std::size_t>(row)].minimumTechnologyDays = days;
+    }
+
     void updateExtraOptions(const QString& mechanism) {
         using enum ServiceExtra;
         extra_->clear();
@@ -335,9 +339,8 @@ QString watchDetailsHtml(const Watch& watch, const OrderRepo& orders,
             const auto reservation = std::ranges::find_if(partRequests, [&order, part](const PartRequest& request) {
                 return request.orderId == order.getId() && request.partId == part->getId();
             });
-            const bool installed = order.getStatus() >= OrderStatus::Ready ||
-                (reservation != partRequests.end() && reservation->consumed);
-            if (!installed) continue;
+            if (const bool installed = order.getStatus() >= OrderStatus::Ready ||
+                (reservation != partRequests.end() && reservation->consumed); !installed) continue;
             if (!hasInstalledParts) html += "<ul>";
             hasInstalledParts = true;
             const QString type = part->isOriginalFor(watch) ? "ОРИГИНАЛ" : "АНАЛОГ";
@@ -349,72 +352,102 @@ QString watchDetailsHtml(const Watch& watch, const OrderRepo& orders,
     return html;
 }
 
-QString orderDetailsHtml(const Order& order, bool showClient, const std::string& projectedDate,
-    const std::vector<std::string>& waitingPartNames, const std::vector<PartRequest>& partRequests) {
-    const auto escape = [](const std::string& value) {
-        return QString::fromStdString(value).toHtmlEscaped();
-    };
-    QString html = "<h3>Заказ №" + QString::number(order.getId()) + "</h3><p>";
-    if (showClient && order.getClient())
-        html += "<b>Клиент:</b> " + escape(order.getClient()->getLastName() + " " + order.getClient()->getFirstName()) + "<br>";
-    if (order.getWatch())
-        html += "<b>Часы:</b> " + escape(order.getWatch()->getBrand() + " " + order.getWatch()->getModel() + " (" +
-            order.getWatch()->getSerialNumber() + ", " + order.getWatch()->getMechanismType() + ")") + "<br>";
-    const QString master = order.getMaster()
-        ? escape(order.getMaster()->getLastName() + " " + order.getMaster()->getFirstName())
-        : QStringLiteral("не назначен");
-    const QString forecast = order.getStatus() == OrderStatus::Ready
-        ? QStringLiteral("заказ уже готов")
-        : (order.getStatus() == OrderStatus::Issued
-            ? QStringLiteral("заказ выдан")
-            : (!waitingPartNames.empty()
-                ? QStringLiteral("приостановлен до поступления или резервирования всех требуемых деталей")
-                : (projectedDate.empty()
-                    ? (order.getMaster()
-                        ? QStringLiteral("не удалось рассчитать")
-                        : QStringLiteral("не рассчитан — сначала необходимо назначить мастера"))
-                    : escape(projectedDate))));
-    html += "<b>Статус:</b> " + escape(statusToString(order.getStatus())) + "<br><b>Мастер:</b> " + master +
-        "<br><b>Принят:</b> " + escape(order.getAcceptDate()) +
-        "<br><b>Прогноз готовности:</b> " + forecast +
-        "<br><b>Выдан:</b> " + (order.getIssueDate().empty() ? QStringLiteral("—") : escape(order.getIssueDate())) + "</p>";
-    if (!waitingPartNames.empty()) {
-        html += "<p><b>Ожидаемые комплектующие:</b><ul>";
-        for (const std::string& name : waitingPartNames)
-            html += "<li>" + escape(name) + "</li>";
-        html += "</ul>Дата завершения будет рассчитана заново после резервирования всех деталей.</p>";
+QString escapeHtml(const std::string& value) {
+    return QString::fromStdString(value).toHtmlEscaped();
+}
+
+QString orderForecastText(const Order& order, const std::string& projectedDate,
+    const std::vector<std::string>& waitingPartNames) {
+    if (order.getStatus() == OrderStatus::Ready) return QStringLiteral("заказ уже готов");
+    if (order.getStatus() == OrderStatus::Issued) return QStringLiteral("заказ выдан");
+    if (!waitingPartNames.empty())
+        return QStringLiteral("приостановлен до поступления или резервирования всех требуемых деталей");
+    if (!projectedDate.empty()) return escapeHtml(projectedDate);
+    if (order.getMaster()) return QStringLiteral("не удалось рассчитать");
+    return QStringLiteral("не рассчитан — сначала необходимо назначить мастера");
+}
+
+QString orderMasterText(const Order& order) {
+    if (!order.getMaster()) return QStringLiteral("не назначен");
+    return escapeHtml(order.getMaster()->getLastName() + " " + order.getMaster()->getFirstName());
+}
+
+void appendOrderClientAndWatch(QString& html, const Order& order, bool showClient) {
+    if (showClient && order.getClient()) {
+        html += "<b>Клиент:</b> " + escapeHtml(order.getClient()->getLastName() + " " +
+            order.getClient()->getFirstName()) + "<br>";
     }
-    if (order.getWatch())
-        html += "<p><b>Неисправность:</b><br>" +
-            escape(order.getWatch()->getDefectDescription()).replace("\n", "<br>") + "</p>";
+    if (order.getWatch()) {
+        const Watch& watch = *order.getWatch();
+        html += "<b>Часы:</b> " + escapeHtml(watch.getBrand() + " " + watch.getModel() + " (" +
+            watch.getSerialNumber() + ", " + watch.getMechanismType() + ")") + "<br>";
+    }
+}
+
+void appendWaitingParts(QString& html, const std::vector<std::string>& waitingPartNames) {
+    if (waitingPartNames.empty()) return;
+    html += "<p><b>Ожидаемые комплектующие:</b><ul>";
+    for (const std::string& name : waitingPartNames) html += "<li>" + escapeHtml(name) + "</li>";
+    html += "</ul>Дата завершения будет рассчитана заново после резервирования всех деталей.</p>";
+}
+
+void appendOrderServices(QString& html, const Order& order) {
     html += "<p><b>Услуги:</b></p><ul>";
-    for (const auto& service : order.getServices())
-        html += "<li>" + escape(service->getName()) + " — " +
-            QString::number(service->calculateCost(), 'f', 2) + " BYN · срок " +
-            (service->minimumTechnologyDays() > 0
-                ? QString("техн. минимум %1 раб. дн.").arg(service->minimumTechnologyDays())
-                : QStringLiteral("без обязательного техн. ожидания")) + " · трудозатраты " +
-            QString::number(service->getEstimatedLaborHours(), 'f', 2) + " ч</li>";
+    for (const auto& service : order.getServices()) {
+        const QString technology = service->minimumTechnologyDays() > 0
+            ? QString("техн. минимум %1 раб. дн.").arg(service->minimumTechnologyDays())
+            : QStringLiteral("без обязательного техн. ожидания");
+        html += "<li>" + escapeHtml(service->getName()) + " — " +
+            QString::number(service->calculateCost(), 'f', 2) + " BYN · срок " + technology +
+            " · трудозатраты " + QString::number(service->getEstimatedLaborHours(), 'f', 2) + " ч</li>";
+    }
     html += "</ul><p><b>Суммарные трудозатраты:</b> " +
-        QString::number(order.estimatedLaborHours(), 'f', 2) + " ч</p><p><b>Детали:</b></p>";
+        QString::number(order.estimatedLaborHours(), 'f', 2) + " ч</p>";
+}
+
+bool isPartInstalled(const Order& order, const Part& part, const std::vector<PartRequest>& partRequests) {
+    if (order.getStatus() >= OrderStatus::Ready) return true;
+    const auto reservation = std::ranges::find_if(partRequests, [&order, &part](const PartRequest& request) {
+        return request.orderId == order.getId() && request.partId == part.getId();
+    });
+    return reservation != partRequests.end() && reservation->consumed;
+}
+
+void appendOrderParts(QString& html, const Order& order, const std::vector<PartRequest>& partRequests) {
+    html += "<p><b>Детали:</b></p>";
     if (order.getUsedParts().empty()) {
         html += "<p>нет</p>";
-    } else {
-        html += "<ul>";
-        for (const Part* part : order.getUsedParts()) {
-            const auto reservation = std::ranges::find_if(partRequests, [&order, part](const PartRequest& request) {
-                return request.orderId == order.getId() && request.partId == part->getId();
-            });
-            const bool installed = order.getStatus() >= OrderStatus::Ready ||
-                (reservation != partRequests.end() && reservation->consumed);
-            const QString state = installed ? QStringLiteral("установлена") : QStringLiteral("зарезервирована");
-            const QString type = order.getWatch() && part->isOriginalFor(*order.getWatch())
-                ? QStringLiteral("оригинал") : QStringLiteral("аналог");
-            html += "<li>" + escape(part->getName()) + " — " + type + ", " + state + ", " +
-                QString::number(part->getPrice(), 'f', 2) + " BYN</li>";
-        }
-        html += "</ul>";
+        return;
     }
+    html += "<ul>";
+    for (const Part* part : order.getUsedParts()) {
+        const QString state = isPartInstalled(order, *part, partRequests)
+            ? QStringLiteral("установлена") : QStringLiteral("зарезервирована");
+        const QString type = order.getWatch() && part->isOriginalFor(*order.getWatch())
+            ? QStringLiteral("оригинал") : QStringLiteral("аналог");
+        html += "<li>" + escapeHtml(part->getName()) + " — " + type + ", " + state + ", " +
+            QString::number(part->getPrice(), 'f', 2) + " BYN</li>";
+    }
+    html += "</ul>";
+}
+
+QString orderDetailsHtml(const Order& order, bool showClient, const std::string& projectedDate,
+    const std::vector<std::string>& waitingPartNames, const std::vector<PartRequest>& partRequests) {
+    QString html = "<h3>Заказ №" + QString::number(order.getId()) + "</h3><p>";
+    appendOrderClientAndWatch(html, order, showClient);
+    const QString forecast = orderForecastText(order, projectedDate, waitingPartNames);
+    const QString issueDate = order.getIssueDate().empty() ? QStringLiteral("—") : escapeHtml(order.getIssueDate());
+    html += "<b>Статус:</b> " + escapeHtml(statusToString(order.getStatus())) +
+        "<br><b>Мастер:</b> " + orderMasterText(order) +
+        "<br><b>Принят:</b> " + escapeHtml(order.getAcceptDate()) +
+        "<br><b>Прогноз готовности:</b> " + forecast + "<br><b>Выдан:</b> " + issueDate + "</p>";
+    appendWaitingParts(html, waitingPartNames);
+    if (order.getWatch()) {
+        html += "<p><b>Неисправность:</b><br>" +
+            escapeHtml(order.getWatch()->getDefectDescription()).replace("\n", "<br>") + "</p>";
+    }
+    appendOrderServices(html, order);
+    appendOrderParts(html, order, partRequests);
     html += "<p><b>Итого:</b> " + QString::number(order.totalCost(), 'f', 2) + " BYN</p>";
     return html;
 }
@@ -491,7 +524,7 @@ void MainWindowDialogs::manageServiceCatalog() {
         ServiceCatalogDialog dialog(&mainWindow);
         if (dialog.exec() != QDialog::Accepted) return;
         ServiceCatalog::setAllTemplates(dialog.templates());
-        mainWindow.workshop->saveAll();
+        mainWindow.workshop->persistence().saveAll(*mainWindow.workshop);
         QMessageBox::information(&mainWindow, "Каталог услуг", "Пользовательские типы услуг сохранены.");
     });
 }
@@ -575,7 +608,7 @@ void MainWindow::createOrderFor(int clientId, int watchId) {
                 return;
             }
         OrderDialog dlg(choicesFor(ClientsTab), choicesFor(WatchesTab, true), choicesFor(MastersTab),
-            false, this, clientId, watchId, workshop);
+            false, this, OrderDialogContext{ clientId, watchId, workshop });
         if (dlg.exec() != QDialog::Accepted) return;
         workshop->createOrder(dlg.getClientId(), dlg.getWatchId(), dlg.getMasterId(), dlg.getService());
         refreshTab(OrdersTab);
@@ -785,7 +818,7 @@ void MainWindowDialogs::applyOrderActionImpl(int mode, int orderId, int value) {
         return;
     }
 
-    const PartRequestResult result = mainWindow.workshop->requestPartForOrder(orderId, value);
+    const PartRequestResult result = mainWindow.workshop->partReservations().requestPartForOrder(orderId, value);
     const Part& part = mainWindow.workshop->parts.findById(value);
     if (result.allocatedToCurrentOrder) {
         const QString extraWait = result.orderStillWaitingForParts
@@ -912,7 +945,7 @@ void MainWindowDialogs::removePartFromOrder(int orderId) {
             prompt,
             QMessageBox::NoButton, &mainWindow);
         QPushButton* returnButton = decision.addButton("Вернуть на склад", QMessageBox::AcceptRole);
-        QPushButton* writeOffButton = decision.addButton("Списать", QMessageBox::DestructiveRole);
+        const QPushButton* writeOffButton = decision.addButton("Списать", QMessageBox::DestructiveRole);
         decision.addButton(QMessageBox::Cancel);
         decision.setDefaultButton(returnButton);
         decision.exec();
@@ -928,35 +961,36 @@ void MainWindowDialogs::removePartFromOrder(int orderId) {
         }
     }
 
-    mainWindow.workshop->removeUsedPart(orderId, partId, disposition);
+    mainWindow.workshop->partReservations().removeUsedPart(orderId, partId, disposition);
     mainWindow.refreshTab(MainWindow::OrdersTab);
     mainWindow.refreshTab(MainWindow::PartsTab);
 }
 
 void MainWindowDialogs::markPartConsumed(int orderId) {
-    runGuarded(&mainWindow, [this, orderId] {
-        const Order& order = mainWindow.workshop->orders.findById(orderId);
-        Choices available;
-        for (const Part* part : order.getUsedParts()) {
-            const auto request = std::ranges::find_if(mainWindow.workshop->partRequests,
-                [orderId, part](const PartRequest& item) {
-                    return item.orderId == orderId && item.partId == part->getId() &&
-                        item.allocated && !item.consumed;
-                });
-            if (request != mainWindow.workshop->partRequests.end())
-                available.push_back(Choice{ part->getId(), QString::fromStdString(part->getName()), 0, "", "" });
-        }
-        if (available.empty()) {
-            QMessageBox::information(&mainWindow, "Установка детали",
-                "Нет зарезервированных деталей, которые ещё не отмечены установленными.");
-            return;
-        }
-        int partId = 0;
-        if (!mainWindow.pick("Отметить установленную деталь", available, partId)) return;
-        mainWindow.workshop->markPartConsumed(orderId, partId);
-        mainWindow.refreshTab(MainWindow::OrdersTab);
-        mainWindow.refreshTab(MainWindow::PartsTab);
-    });
+    runGuarded(&mainWindow, [this, orderId] { markPartConsumedImpl(orderId); });
+}
+
+void MainWindowDialogs::markPartConsumedImpl(int orderId) {
+    const Order& order = mainWindow.workshop->orders.findById(orderId);
+    Choices available;
+    for (const Part* part : order.getUsedParts()) {
+        const auto request = std::ranges::find_if(mainWindow.workshop->partRequests,
+            [orderId, part](const PartRequest& item) {
+                return item.orderId == orderId && item.partId == part->getId() && item.allocated && !item.consumed;
+            });
+        if (request != mainWindow.workshop->partRequests.end())
+            available.emplace_back(Choice{ part->getId(), QString::fromStdString(part->getName()), 0, "", "" });
+    }
+    if (available.empty()) {
+        QMessageBox::information(&mainWindow, "Установка детали",
+            "Нет зарезервированных деталей, которые ещё не отмечены установленными.");
+        return;
+    }
+    int partId = 0;
+    if (!mainWindow.pick("Отметить установленную деталь", available, partId)) return;
+    mainWindow.workshop->partReservations().markPartConsumed(order.getId(), partId);
+    mainWindow.refreshTab(MainWindow::OrdersTab);
+    mainWindow.refreshTab(MainWindow::PartsTab);
 }
 
 void MainWindow::onOrderItem(int kind, bool remove) {
@@ -1033,7 +1067,7 @@ void MainWindow::onSessionAction(int mode) {
         QSettings("WatchWorkshop", "WatchWorkshop").setValue("darkTheme", session.darkTheme);
     }
     else {
-        const QString path = QString::fromStdString(workshop->getDataDir());
+        const QString path = QString::fromStdString(workshop->persistence().getDataDir());
         QDir().mkpath(path);
         QDesktopServices::openUrl(QUrl::fromLocalFile(path));
     }
