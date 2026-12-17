@@ -191,8 +191,8 @@ namespace {
     std::string projectedCompletionDate(const WorkloadTask& task, const std::string& laborDateText) {
         if (laborDateText.empty()) return {};
         const auto laborDate = dates::parse(laborDateText);
-        const auto targetDate = dates::parse(task.priorityDate);
-        if (laborDate && targetDate && *targetDate > *laborDate) return task.priorityDate;
+        if (const auto targetDate = dates::parse(task.priorityDate);
+            laborDate && targetDate && *targetDate > *laborDate) return task.priorityDate;
         return laborDateText;
     }
 
@@ -290,10 +290,9 @@ namespace {
                 canStart ? projected : std::string{}, statusToString(order.getStatus()),
                 request.allocated, waitingForOtherParts
             };
-            entries.emplace_back(OrderedPartQueueEntry{
+            entries.emplace_back(
                 std::move(queueEntry), request.allocated && order.hasStartedWork(), canStart,
-                projected, master != nullptr, index
-            });
+                projected, master != nullptr, index);
         }
         return entries;
     }
@@ -919,7 +918,7 @@ PartRequestResult PartReservationManager::requestPartForOrder(int orderId, int p
             stillWaitingForParts
                 ? "заказ приостановлен до резервирования всех требуемых комплектующих"
                 : "деталь зарезервирована; прогноз завершения " + projected));
-    const int winnerId = allocated ? orderId : [this, &workshop, &part] {
+    const int winnerId = allocated ? orderId : [&workshop, &part] {
         for (const PartRequest& request : workshop.partRequests)
             if (request.partId == part.getId() && request.allocated) return request.orderId;
         return 0;

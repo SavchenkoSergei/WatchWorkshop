@@ -6,6 +6,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -90,14 +91,14 @@ public:
     }
 
 private:
-    static int serializationVersion(const std::string& token) {
+    static int serializationVersion(std::string_view token) {
         if (token == "ORDER_V4") return 4;
         if (token == "ORDER_V3") return 3;
         if (token == "ORDER_V2") return 2;
         return 1;
     }
 
-    bool readId(std::istream& is, const std::string& firstToken, int version) {
+    bool readId(std::istream& is, std::string_view firstToken, int version) {
         if (version >= 2) return static_cast<bool>(is >> id);
         const auto [end, error] = std::from_chars(firstToken.data(),
             firstToken.data() + firstToken.size(), id);

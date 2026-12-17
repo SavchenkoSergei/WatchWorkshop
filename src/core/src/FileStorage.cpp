@@ -8,6 +8,7 @@
 #include <optional>
 #include <iomanip>
 #include <system_error>
+#include <string_view>
 #include <utility>
 
 #include "Exceptions.h"
@@ -272,13 +273,13 @@ void FileStorage::loadServiceCatalog() const {
 
 namespace {
 
-int partRequestVersion(const std::string& token) {
+int partRequestVersion(std::string_view token) {
     if (token == "PART_REQUESTS_V3") return 3;
     if (token == "PART_REQUESTS_V2") return 2;
     return 1;
 }
 
-std::size_t readPartRequestCount(std::istream& input, const std::string& token, int version) {
+std::size_t readPartRequestCount(std::istream& input, std::string_view token, int version) {
     std::size_t count = 0;
     if (version >= 2) {
         if (!(input >> count)) throw FileCorruptedException("part_requests.txt");
@@ -293,10 +294,9 @@ std::size_t readPartRequestCount(std::istream& input, const std::string& token, 
 
 bool partRequestReferencesExist(const PartRequest& request,
     const OrderRepo& orders, const PartRepo& parts) {
-    const auto order = orders.findIf([orderId = request.orderId](const Order& item) {
+    if (const auto order = orders.findIf([orderId = request.orderId](const Order& item) {
         return item.getId() == orderId;
-    });
-    if (order == orders.end()) return false;
+    }); order == orders.end()) return false;
     return parts.findIf([partId = request.partId](const Part& item) {
         return item.getId() == partId;
     }) != parts.end();
@@ -323,7 +323,7 @@ void readPartRequestRecords(std::istream& input, std::vector<PartRequest>& reque
         PartRequest request = readPartRequest(input, version);
         if (!partRequestReferencesExist(request, orders, parts)) continue;
         if (version == 2) {
-            const auto order = orders.findById(request.orderId);
+            const auto& order = orders.findById(request.orderId);
             request.consumed = request.allocated && order.getStatus() >= OrderStatus::Ready;
         }
         requests.emplace_back(request);
@@ -333,10 +333,9 @@ void readPartRequestRecords(std::istream& input, std::vector<PartRequest>& reque
 void restorePartRequestsFromOrders(const OrderRepo& orders, std::vector<PartRequest>& requests) {
     for (const Order& order : orders) {
         for (const Part* part : order.getUsedParts()) {
-            const auto existing = std::ranges::find_if(requests, [&order, part](const PartRequest& request) {
+            if (const auto existing = std::ranges::find_if(requests, [&order, part](const PartRequest& request) {
                 return request.orderId == order.getId() && request.partId == part->getId();
-            });
-            if (existing != requests.end()) {
+            }); existing != requests.end()) {
                 // The order's persisted part list is authoritative for allocation.
                 existing->allocated = true;
                 existing->consumed = existing->consumed || order.getStatus() >= OrderStatus::Ready;
