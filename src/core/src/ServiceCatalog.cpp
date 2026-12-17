@@ -231,13 +231,49 @@ BrandInfo ServiceCatalog::brandInfo(std::string_view brand) {
     return { "обычная", 1.0 };
 }
 
+double ServiceCatalog::estimateLaborHours(const ServiceTemplate& t, int complexity, int extraValue) {
+    if (complexity < 1 || complexity > 5)
+        throw InvalidInputException("complexity");
+    if (!std::isfinite(t.estimatedLaborHours) || t.estimatedLaborHours < 0.25 || t.estimatedLaborHours > 80.0)
+        throw InvalidInputException("estimatedLaborHours");
+
+    switch (t.extra) {
+        using enum ServiceExtra;
+    case None:
+        if (extraValue != 0) throw InvalidInputException("extraValue");
+        break;
+    case Disassembly:
+        if (extraValue < 1 || extraValue > 3) throw InvalidInputException("disassemblyLevel");
+        break;
+    case Complications:
+        if (extraValue < 1 || extraValue > 10) throw InvalidInputException("complicationCount");
+        break;
+    }
+
+    // The catalog value is the baseline estimate for complexity level 1 and
+    // the first optional unit (where the service type has an additional parameter).
+    constexpr double complexityIncreasePerLevel = 0.20;
+    constexpr double extraUnitHours = 0.25; // 15 minutes
+    const int additionalUnits = t.extra == ServiceExtra::None ? 0 : std::max(0, extraValue - 1);
+    const double rawHours = t.estimatedLaborHours *
+        (1.0 + complexityIncreasePerLevel * static_cast<double>(complexity - 1)) +
+        extraUnitHours * static_cast<double>(additionalUnits);
+
+    // Keep hundredth-hour precision: the service catalog may contain estimates
+    // that are not multiples of 15 minutes (for example, 0.75 * 1.20 = 0.90).
+    const double roundedHours = std::round(rawHours * 100.0) / 100.0;
+    if (!std::isfinite(roundedHours) || roundedHours < 0.25 || roundedHours > 80.0)
+        throw InvalidInputException("Расчётная трудоёмкость должна быть от 0,25 до 80 часов");
+    return roundedHours;
+}
+
 std::shared_ptr<Service> ServiceCatalog::create(const ServiceTemplate& t, int complexity,
-    int extraValue, double brandFactor, double estimatedLaborHours) {
-    double base = std::round(t.basePrice * brandFactor * 100.0) / 100.0;
-    std::string name = t.name;
+    int extraValue, double brandFactor) {
+    const double base = std::round(t.basePrice * brandFactor * 100.0) / 100.0;
+    const std::string name = t.name;
     int level = 0;
     int functions = 0;
-    const double laborHours = estimatedLaborHours > 0.0 ? estimatedLaborHours : t.estimatedLaborHours;
+    const double laborHours = estimateLaborHours(t, complexity, extraValue);
     switch (t.extra) {
         using enum ServiceExtra;
     case None: break;

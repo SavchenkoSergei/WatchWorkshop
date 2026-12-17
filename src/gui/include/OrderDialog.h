@@ -9,7 +9,6 @@
 #include "ServiceCatalog.h"
 
 class QComboBox;
-class QDoubleSpinBox;
 class QFormLayout;
 class QLabel;
 class QSpinBox;
@@ -48,6 +47,6 @@ private:
     QSpinBox* complexitySpin;
     QSpinBox* disassemblySpin;
     QSpinBox* complicationSpin;
-    QDoubleSpinBox* laborHoursSpin;
+    QLabel* laborHoursLabel;
     QLabel* previewLabel;
 };

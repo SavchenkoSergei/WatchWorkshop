@@ -73,16 +73,16 @@ public:
         auto* root = new QVBoxLayout(this);
         auto* hint = new QLabel(
             "Все типы услуг загружаются из data/services.txt. "
-            "Для каждой услуги задаётся стартовая оценка трудозатрат. Значения в столбце «Работа по умолчанию, ч» "
-            "можно менять двойным щелчком; при оформлении заказа оценку также можно уточнить. "
-            "Стандартные услуги нельзя удалить, дополнительные можно добавлять и удалять.", this);
+            "Для каждой услуги задаётся базовая оценка трудозатрат при сложности 1. "
+            "При оформлении заказа программа автоматически корректирует её по сложности и дополнительным параметрам ремонта. "
+            "Базовые значения можно менять двойным щелчком. Стандартные услуги нельзя удалить, дополнительные можно добавлять и удалять.", this);
         hint->setWordWrap(true);
         root->addWidget(hint);
 
         table_ = new QTableWidget(this);
         table_->setColumnCount(6);
         table_->setHorizontalHeaderLabels({ "Источник", "Название", "Механизм", "Базовая цена",
-            "Доп. параметры", "Работа по умолчанию, ч" });
+            "Доп. параметры", "Базовая работа (сложность 1), ч" });
         table_->setSelectionBehavior(QAbstractItemView::SelectRows);
         table_->setSelectionMode(QAbstractItemView::SingleSelection);
         table_->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
@@ -123,7 +123,7 @@ public:
         form->addRow("Название услуги:", name_);
         form->addRow("Тип механизма:", mechanism_);
         form->addRow("Базовая цена, BYN:", price_);
-        form->addRow("Трудозатраты по умолчанию:", laborHours_);
+        form->addRow("Базовая оценка трудозатрат (сложность 1):", laborHours_);
         form->addRow("Дополнительные параметры:", extra_);
         root->addLayout(form.release());
 
