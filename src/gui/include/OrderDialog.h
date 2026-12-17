@@ -12,12 +12,14 @@ class QComboBox;
 class QFormLayout;
 class QLabel;
 class QSpinBox;
+class Workshop;
 
 class OrderDialog : public QDialog {
 public:
     OrderDialog(const Choices& clients, const Choices& watches, const Choices& masters,
                 bool serviceOnly = false, QWidget* parent = nullptr,
-                int preselectedClientId = 0, int preselectedWatchId = 0);
+                int preselectedClientId = 0, int preselectedWatchId = 0,
+                const Workshop* workshopContext = nullptr);
 
     int getClientId() const;
     int getWatchId() const;
@@ -36,6 +38,7 @@ private:
 
     Choices allWatches;
     bool serviceOnly;
+    const Workshop* workshopContext = nullptr;
     std::vector<const ServiceTemplate*> offered;
     QFormLayout* form;
     QComboBox* clientBox = nullptr;

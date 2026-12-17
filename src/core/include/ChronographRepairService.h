@@ -3,9 +3,9 @@
 
 class ChronographRepairService : public Service {
 public:
-    ChronographRepairService(std::string name, double baseCost, int complexity, int complicationCount, double estimatedLaborHours = 1.0);
+    ChronographRepairService(std::string name, double baseCost, int complexity, int complicationCount,
+        double estimatedLaborHours = 1.0, int minimumTechnologyDays = 0);
     double calculateCost() const override;
-    int calculateDuration() const override;
     void write(std::ostream& os) const override;
     int getComplicationCount() const { return complicationCount; }
 private:

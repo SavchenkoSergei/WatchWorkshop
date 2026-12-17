@@ -135,15 +135,6 @@ namespace {
     constexpr int kMaxColumnWidth = 340;
     constexpr double kMasterDailyCapacityHours = 8.0;
 
-    struct CalendarTask {
-        const Order* order = nullptr;
-        int masterId = 0;
-        QDate dueDate;
-        QDate startDate;
-        double remainingHours = 0.0;
-        int progressPriority = 0;
-    };
-
     struct CalendarOrderSegment {
         const Order* order = nullptr;
         double hours = 0.0;
@@ -158,6 +149,8 @@ namespace {
     struct CalendarSchedule {
         std::map<int, std::map<QDate, MasterDayLoad>> byMaster;
         std::map<int, QDate> projectedCompletion;
+        std::map<int, std::vector<int>> waitingForPartsByMaster;
+        int waitingOrderCount = 0;
     };
 
     struct CalendarDaySummary {
@@ -167,68 +160,26 @@ namespace {
         bool lateProjection = false;
     };
 
-    QDate nextWorkingDate(QDate date) {
-        while (date.isValid() && !dates::isWorkingDay(date.toString(Qt::ISODate).toStdString()))
-            date = date.addDays(1);
-        return date;
-    }
-
-    CalendarSchedule makeCalendarSchedule(std::vector<CalendarTask> tasks, const QDate& today) {
-        std::ranges::sort(tasks, [](const CalendarTask& left, const CalendarTask& right) {
-            if (left.masterId != right.masterId) return left.masterId < right.masterId;
-            if (left.dueDate != right.dueDate) return left.dueDate < right.dueDate;
-            if (left.progressPriority != right.progressPriority)
-                return left.progressPriority > right.progressPriority;
-            return left.order->getId() < right.order->getId();
-        });
-
+    CalendarSchedule makeCalendarSchedule(const WorkloadSchedule& workload, const OrderRepo& orders) {
         CalendarSchedule schedule;
-        for (const CalendarTask& task : tasks) {
-            QDate day = task.startDate.isValid() && task.startDate > today ? task.startDate : today;
-            day = nextWorkingDate(day);
-            double remaining = task.remainingHours;
-            while (remaining > 0.001 && day.isValid()) {
-                MasterDayLoad& dailyLoad = schedule.byMaster[task.masterId][day];
-                const double available = kMasterDailyCapacityHours - dailyLoad.hours;
-                if (available <= 0.001) {
-                    day = nextWorkingDate(day.addDays(1));
-                    continue;
+        for (const auto& [masterId, days] : workload.byMaster) {
+            for (const auto& [dateText, plannedDay] : days) {
+                const QDate date = QDate::fromString(QString::fromStdString(dateText), Qt::ISODate);
+                if (!date.isValid()) continue;
+                MasterDayLoad& dayLoad = schedule.byMaster[masterId][date];
+                dayLoad.hours = plannedDay.hours;
+                dayLoad.segments.reserve(plannedDay.segments.size());
+                for (const PlannedWorkSegment& segment : plannedDay.segments) {
+                    const Order& order = orders.findById(segment.orderId);
+                    dayLoad.segments.push_back({ &order, segment.hours, segment.remainingHours });
                 }
-                const double allocated = std::min(remaining, available);
-                dailyLoad.hours += allocated;
-                remaining -= allocated;
-                dailyLoad.segments.emplace_back(task.order, allocated, remaining);
-                schedule.projectedCompletion[task.order->getId()] = day;
-                if (remaining > 0.001) day = nextWorkingDate(day.addDays(1));
             }
+        }
+        for (const auto& [orderId, dateText] : workload.projectedCompletion) {
+            const QDate date = QDate::fromString(QString::fromStdString(dateText), Qt::ISODate);
+            if (date.isValid()) schedule.projectedCompletion.emplace(orderId, date);
         }
         return schedule;
-    }
-
-    std::vector<CalendarTask> buildCalendarTasks(const OrderRepo& orders, const QDate& today) {
-        std::vector<CalendarTask> tasks;
-        tasks.reserve(static_cast<std::size_t>(orders.size()));
-        using enum OrderStatus;
-        for (const Order& order : orders) {
-            if (!order.getMaster() || order.getStatus() >= Ready) continue;
-            double remainingShare = 1.0;
-            switch (order.getStatus()) {
-            case Accepted: remainingShare = 1.0; break;
-            case Diagnostics: remainingShare = 0.70; break;
-            case InProgress: remainingShare = 0.35; break;
-            case Ready:
-            case Issued: continue;
-            }
-            const double estimatedHours = order.estimatedLaborHours() * remainingShare;
-            if (estimatedHours <= 0.001) continue;
-            QDate accepted = QDate::fromString(QString::fromStdString(order.getAcceptDate()), Qt::ISODate);
-            QDate due = QDate::fromString(QString::fromStdString(order.plannedDate()), Qt::ISODate);
-            if (!accepted.isValid()) accepted = today;
-            if (!due.isValid()) due = QDate(9999, 12, 31);
-            tasks.emplace_back(&order, order.getMaster()->getId(), due, accepted,
-                estimatedHours, std::to_underlying(order.getStatus()));
-        }
-        return tasks;
     }
 
     QDate planCompletionDate(const CalendarSchedule& schedule) {
@@ -242,7 +193,8 @@ namespace {
 
     bool hasLateProjection(const CalendarOrderSegment& segment, const CalendarSchedule& schedule) {
         const auto completion = schedule.projectedCompletion.find(segment.order->getId());
-        const QDate due = QDate::fromString(QString::fromStdString(segment.order->plannedDate()), Qt::ISODate);
+        if (segment.order->minimumTechnologyDays() == 0) return false;
+        const QDate due = QDate::fromString(QString::fromStdString(segment.order->minimumTechnologyDate()), Qt::ISODate);
         return completion != schedule.projectedCompletion.end() && due.isValid() && completion->second > due;
     }
 
@@ -351,13 +303,20 @@ namespace {
         return QStringLiteral("Свободен");
     }
 
-    QString masterOrderDetails(const MasterDayLoad* dayLoad, const QDate& selectedDate,
-        const CalendarSchedule& schedule) {
-        if (!dayLoad || dayLoad->segments.empty()) return selectedDayFallback(selectedDate);
+    QString masterOrderDetails(const MasterDayLoad* dayLoad, int masterId,
+        const QDate& selectedDate, const CalendarSchedule& schedule) {
         QStringList lines;
-        for (const CalendarOrderSegment& segment : dayLoad->segments)
-            lines << formatCalendarOrderLine(segment, schedule);
-        return lines.join("\n");
+        if (dayLoad) {
+            for (const CalendarOrderSegment& segment : dayLoad->segments)
+                lines << formatCalendarOrderLine(segment, schedule);
+        }
+        const auto waitingIt = schedule.waitingForPartsByMaster.find(masterId);
+        if (waitingIt != schedule.waitingForPartsByMaster.end() && !waitingIt->second.empty()) {
+            QStringList orderIds;
+            for (const int orderId : waitingIt->second) orderIds << QString::number(orderId);
+            lines << QStringLiteral("Приостановлены из-за деталей: №") + orderIds.join(QStringLiteral(", №"));
+        }
+        return lines.isEmpty() ? selectedDayFallback(selectedDate) : lines.join("\n");
     }
 
     void populateMasterWorkloadTable(QTableWidget& table, const MasterRepo& masters,
@@ -375,7 +334,7 @@ namespace {
             hoursItem->setTextAlignment(Qt::AlignCenter);
             auto countItem = std::make_unique<QTableWidgetItem>(QString::number(count));
             countItem->setTextAlignment(Qt::AlignCenter);
-            const QString details = masterOrderDetails(dayLoad, selectedDate, schedule);
+            const QString details = masterOrderDetails(dayLoad, master.getId(), selectedDate, schedule);
             auto ordersItem = std::make_unique<QTableWidgetItem>(details);
             ordersItem->setToolTip(details);
             ordersItem->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
@@ -419,7 +378,7 @@ MainWindow::MainWindow(Workshop* workshop, Role role, int accountId, const QStri
     models.client = new ClientTableModel(workshop->clients, this);
     models.watch = new WatchTableModel(workshop->watches, this);
     models.master = new MasterTableModel(workshop->masters, this);
-    models.order = new OrderTableModel(workshop->orders, this);
+    models.order = new OrderTableModel(workshop->orders, *workshop, this);
     models.part = new PartTableModel(workshop->parts, *workshop, this);
     models.log = new LogTableModel(workshop->actionLog, this);
 
@@ -699,11 +658,16 @@ void MainWindow::updateSummary() {
     int overdue = 0;
     int ready = 0;
     const std::string today = dates::today();
+    const WorkloadSchedule schedule = workshop->workloadSchedule(today);
     for (const Order& o : workshop->orders) {
         ++total;
         if (o.getStatus() == Diagnostics || o.getStatus() == InProgress) ++working;
         if (o.getStatus() == Ready) ++ready;
-        if (o.getStatus() < Ready && o.daysLeft(today) < 0) ++overdue;
+        if (o.getStatus() < Ready && o.getMaster()) {
+            const auto planned = schedule.projectedCompletion.find(o.getId());
+            if (planned != schedule.projectedCompletion.end() &&
+                dates::daysBetween(today, planned->second) < 0) ++overdue;
+        }
     }
     ui.cardValues[0]->setText(QString::number(total));
     ui.cardValues[1]->setText(QString::number(working));
@@ -855,18 +819,31 @@ void MainWindow::refreshMasterCalendar() {
     const QDate selectedDate = ui.masterCalendar->selectedDate();
     const QString selectedIso = selectedDate.toString(Qt::ISODate);
     const QString holiday = QString::fromStdString(dates::nonWorkingDayName(selectedIso.toStdString()));
-    const CalendarSchedule schedule = makeCalendarSchedule(buildCalendarTasks(workshop->orders, today), today);
+    const std::string todayText = today.toString(Qt::ISODate).toStdString();
+    CalendarSchedule schedule = makeCalendarSchedule(workshop->workloadSchedule(todayText), workshop->orders);
+    for (const Order& order : workshop->orders) {
+        if (!order.getMaster() || order.getStatus() >= OrderStatus::Ready ||
+            !workshop->isWaitingForParts(order.getId())) continue;
+        schedule.waitingForPartsByMaster[order.getMaster()->getId()].push_back(order.getId());
+        ++schedule.waitingOrderCount;
+    }
     const QDate completionDate = planCompletionDate(schedule);
     const QString completionLabel = completionDate.isValid()
         ? QLocale(QLocale::Russian).toString(completionDate, "d MMMM yyyy")
-        : QStringLiteral("нет активных заказов с назначенным мастером");
+        : (schedule.waitingOrderCount > 0
+            ? QStringLiteral("нет заказов, доступных для планирования")
+            : QStringLiteral("нет активных заказов с назначенным мастером"));
     const QString selectedDateLabel =
         QLocale(QLocale::Russian).toString(selectedDate, "d MMMM yyyy");
     const QString dayNote = holiday.isEmpty() ? QString{} : " · " + holiday;
     const QString completionNote = completionDate.isValid()
-        ? "\nВсе заказы будут готовы: " + completionLabel
+        ? "\nВсе запланированные заказы будут готовы: " + completionLabel
         : "\n" + completionLabel;
-    ui.masterCalendarCaption->setText(selectedDateLabel + dayNote + completionNote);
+    const QString waitingNote = schedule.waitingOrderCount > 0
+        ? QString("\nОжидают поступления или резервирования деталей: %1 заказ(ов). Прогноз будет пересчитан после выделения комплектующих.")
+            .arg(schedule.waitingOrderCount)
+        : QString{};
+    ui.masterCalendarCaption->setText(selectedDateLabel + dayNote + completionNote + waitingNote);
 
     const QDate firstDay(ui.masterCalendar->yearShown(), ui.masterCalendar->monthShown(), 1);
     const QDate lastDay = firstDay.addMonths(1).addDays(-1);
@@ -937,7 +914,11 @@ void MainWindow::refreshTab(Tab tab) {
     case WatchesTab: models.watch->refresh(); break;
     case MastersTab: models.master->refresh(); models.part->refresh(); break;
     case OrdersTab:  models.order->refresh(); models.part->refresh(); updateSummary(); break;
-    case PartsTab:   models.part->refresh(); break;
+    case PartsTab:
+        models.part->refresh();
+        models.order->refresh();
+        updateSummary();
+        break;
     case LogTab:     models.log->refresh(); dialogController.updateLogPagination(); break;
     case CalendarTab: break;
     }
@@ -946,7 +927,7 @@ void MainWindow::refreshTab(Tab tab) {
         models.log->refresh();
         dialogController.updateLogPagination();
     }
-    if (tab == OrdersTab || tab == MastersTab) refreshMasterCalendar();
+    if (tab == OrdersTab || tab == MastersTab || tab == PartsTab) refreshMasterCalendar();
 }
 
 void MainWindow::refreshAll() {

@@ -15,11 +15,21 @@ QString partQueueTooltip(const Part& part, const Workshop& workshop) {
 
     QStringList details;
     for (const PartQueueEntry& entry : queue) {
-        details << QString("%1 · заказ №%2 · %3 · дедлайн %4 · %5")
+        const QString forecast = entry.waitingForOtherParts
+            ? QStringLiteral("после резервирования остальных деталей")
+            : (entry.masterName == "Не назначен"
+                ? QStringLiteral("после назначения мастера")
+                : (entry.plannedDate.empty() ? QStringLiteral("не рассчитан")
+                    : QString::fromStdString(entry.plannedDate)));
+        const QString forecastLabel = entry.allocated
+            ? QStringLiteral("прогноз")
+            : QStringLiteral("ориентир после поступления детали");
+        details << QString("%1 · заказ №%2 · %3 · %4: %5 · %6")
             .arg(entry.allocated ? "Закреплена" : "Ожидает")
             .arg(entry.orderId)
             .arg(QString::fromStdString(entry.masterName))
-            .arg(QString::fromStdString(entry.plannedDate))
+            .arg(forecastLabel)
+            .arg(forecast)
             .arg(QString::fromStdString(entry.status));
     }
     return details.join("\n");

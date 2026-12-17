@@ -15,6 +15,7 @@ public:
     void addPartToOrder(int orderId);
     void removeServiceFromOrder(int orderId);
     void removePartFromOrder(int orderId);
+    void markPartConsumed(int orderId);
     void manageServiceCatalog();
     bool ownsOrder(int orderId) const;
     void updateLogPagination();

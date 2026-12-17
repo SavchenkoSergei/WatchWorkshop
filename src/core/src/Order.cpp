@@ -52,16 +52,14 @@ double Order::estimatedLaborHours() const {
     return total;
 }
 
-int Order::deadlineDays() const {
+int Order::minimumTechnologyDays() const {
     int days = 0;
-    for (const auto& s : services) days += s->calculateDuration();
+    for (const auto& service : services) days += service->minimumTechnologyDays();
     return days;
 }
 
-std::string Order::plannedDate() const { return dates::addWorkdays(acceptDate, deadlineDays()); }
-
-int Order::daysLeft(const std::string& today) const {
-    return dates::daysBetween(today, plannedDate());
+std::string Order::minimumTechnologyDate() const {
+    return dates::addWorkdays(acceptDate, minimumTechnologyDays());
 }
 
 void Order::resolveLinks(Workshop& w) {

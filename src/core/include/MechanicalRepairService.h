@@ -4,9 +4,9 @@
 
 class MechanicalRepairService : public Service {
 public:
-    MechanicalRepairService(std::string name, double baseCost, int complexity, int disassemblyLevel, double estimatedLaborHours = 1.0);
+    MechanicalRepairService(std::string name, double baseCost, int complexity, int disassemblyLevel,
+        double estimatedLaborHours = 1.0, int minimumTechnologyDays = 0);
     double calculateCost() const override;
-    int calculateDuration() const override;
     void write(std::ostream& os) const override;
     int getDisassemblyLevel() const { return disassemblyLevel; }
 private:

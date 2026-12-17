@@ -6,13 +6,17 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QSpinBox>
+#include <QDate>
+#include <QLocale>
 
+#include "Dates.h"
 #include "Exceptions.h"
+#include "Workshop.h"
 
 OrderDialog::OrderDialog(const Choices& clients, const Choices& watches, const Choices& masters,
     bool serviceOnly, QWidget* parent, int preselectedClientId,
-    int preselectedWatchId)
-    : QDialog(parent), allWatches(watches), serviceOnly(serviceOnly) {
+    int preselectedWatchId, const Workshop* workshopContext)
+    : QDialog(parent), allWatches(watches), serviceOnly(serviceOnly), workshopContext(workshopContext) {
     setWindowTitle(serviceOnly ? "Добавление услуги" : "Новый заказ");
     setMinimumWidth(460);
     form = new QFormLayout(this);
@@ -44,6 +48,8 @@ OrderDialog::OrderDialog(const Choices& clients, const Choices& watches, const C
         form->addRow("Клиент:", clientBox);
         form->addRow("Часы:", watchBox);
         form->addRow("Мастер:", masterBox);
+        connect(masterBox, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this] { updatePreview(); });
     }
     form->addRow("Услуга:", serviceBox);
     form->addRow("Класс марки:", brandLabel);
@@ -141,12 +147,38 @@ void OrderDialog::updateServiceFields() {
 
 void OrderDialog::updatePreview() {
     try {
-        std::shared_ptr<Service> s = getService();
-        laborHoursLabel->setText(QString::number(s->getEstimatedLaborHours(), 'f', 2) + " ч");
-        previewLabel->setText(QString("%1 BYN · срок %2 раб. дн. · работа %3 ч")
-            .arg(s->calculateCost(), 0, 'f', 2)
-            .arg(s->calculateDuration())
-            .arg(s->getEstimatedLaborHours(), 0, 'f', 2));
+        const std::shared_ptr<Service> service = getService();
+        const double laborHours = service->getEstimatedLaborHours();
+        laborHoursLabel->setText(QString::number(laborHours, 'f', 2) + " ч");
+
+        QString scheduleText;
+        if (serviceOnly) {
+            scheduleText = service->minimumTechnologyDays() > 0
+                ? QString("технологический минимум %1 раб. дн.").arg(service->minimumTechnologyDays())
+                : QStringLiteral("без обязательной технологической выдержки");
+        } else {
+            const int masterId = masterBox ? masterBox->currentData().toInt() : 0;
+            if (masterId == 0) {
+                scheduleText = QStringLiteral("прогноз появится после назначения мастера");
+            } else if (workshopContext) {
+                const std::string today = dates::today();
+                const std::string projected = workshopContext->previewPlannedDate(masterId, today,
+                    laborHours, service->minimumTechnologyDays(), today);
+                const QDate date = QDate::fromString(QString::fromStdString(projected), Qt::ISODate);
+                scheduleText = date.isValid()
+                    ? QString("прогноз готовности %1").arg(QLocale(QLocale::Russian).toString(date, "d MMMM yyyy"))
+                    : QStringLiteral("прогноз срока недоступен");
+            } else {
+                scheduleText = service->minimumTechnologyDays() > 0
+                    ? QString("технологический минимум %1 раб. дн.").arg(service->minimumTechnologyDays())
+                    : QStringLiteral("прогноз доступен после назначения мастера");
+            }
+        }
+
+        previewLabel->setText(QString("%1 BYN · %2 · работа %3 ч")
+            .arg(service->calculateCost(), 0, 'f', 2)
+            .arg(scheduleText)
+            .arg(laborHours, 0, 'f', 2));
     }
     catch (const WorkshopException& e) {
         laborHoursLabel->setText("—");

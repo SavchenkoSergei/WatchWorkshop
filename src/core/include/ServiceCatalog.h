@@ -17,6 +17,7 @@ struct ServiceTemplate {
     ServiceExtra extra = ServiceExtra::None;
     bool standard = false;
     double estimatedLaborHours = 1.0;
+    int minimumTechnologyDays = 0; // 0 = no mandatory technological waiting period
 };
 
 struct BrandInfo {

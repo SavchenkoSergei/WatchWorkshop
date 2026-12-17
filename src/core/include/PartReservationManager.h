@@ -9,8 +9,8 @@ class PartReservationManager {
 public:
     explicit PartReservationManager(Workshop& workshop) : workshop_(workshop) {}
 
-    void reconcilePartRequests(int partId, int requestingOrderId = 0);
-    void reconcilePartsForOrder(int orderId);
+    bool reconcilePartRequests(int partId, int requestingOrderId = 0);
+    void reconcileAllPartRequests();
     void addMasterNotification(int masterId, std::string message);
 
 private:

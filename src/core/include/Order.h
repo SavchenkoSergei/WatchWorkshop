@@ -43,7 +43,12 @@ public:
     std::span<Part* const> getUsedParts() { return usedParts; }
 
 
-    void setStatus(OrderStatus newStatus) { status = newStatus; }
+    void setStatus(OrderStatus newStatus) {
+        status = newStatus;
+        if (newStatus >= OrderStatus::InProgress) workStarted = true;
+    }
+    bool hasStartedWork() const { return workStarted; }
+    void markWorkStarted() { workStarted = true; }
     void setIssueDate(std::string date) { issueDate = std::move(date); }
     void assignMaster(Master* m) { master = m; }
     void addService(std::shared_ptr<Service> service);
@@ -57,19 +62,21 @@ public:
 
     double totalCost() const;
     double estimatedLaborHours() const;
-    int deadlineDays() const;
-    std::string plannedDate() const;
-    int daysLeft(const std::string& today) const;
+    int minimumTechnologyDays() const;
+    // Lower-bound date from explicitly configured technological waiting only;
+    // the actual forecast is calculated by Workshop from the assigned master's queue.
+    std::string minimumTechnologyDate() const;
 
     void resolveLinks(Workshop& w);
 
     bool operator==(const Order& other) const { return id == other.id; }
 
     friend std::ostream& operator<<(std::ostream& os, const Order& o) {
-        os << "ORDER_V2 " << o.id << ' ' << (o.client ? o.client->getId() : o.links.clientId) << ' '
+        os << "ORDER_V4 " << o.id << ' ' << (o.client ? o.client->getId() : o.links.clientId) << ' '
             << (o.watch ? o.watch->getId() : o.links.watchId) << ' '
             << (o.master ? o.master->getId() : 0) << ' ' << std::quoted(o.acceptDate) << ' '
-            << std::quoted(o.issueDate) << ' ' << std::to_underlying(o.status) << ' ' << o.services.size() << ' ';
+            << std::quoted(o.issueDate) << ' ' << std::to_underlying(o.status) << ' '
+            << o.workStarted << ' ' << o.services.size() << ' ';
         for (const auto& s : o.services) s->write(os);
         os << o.usedParts.size();
         for (const Part* p : o.usedParts) os << ' ' << p->getId();
@@ -79,8 +86,9 @@ public:
     friend std::istream& operator>>(std::istream& is, Order& o) {
         std::string firstToken;
         if (!(is >> firstToken)) return is;
-        const bool version2 = firstToken == "ORDER_V2";
-        if (version2) {
+        const int serializationVersion = firstToken == "ORDER_V4" ? 4 :
+            (firstToken == "ORDER_V3" ? 3 : (firstToken == "ORDER_V2" ? 2 : 1));
+        if (serializationVersion >= 2) {
             if (!(is >> o.id)) return is;
         } else {
             const auto [end, error] = std::from_chars(firstToken.data(),
@@ -93,7 +101,13 @@ public:
         int st = 0;
         std::size_t n = 0;
         if (!(is >> o.links.clientId >> o.links.watchId >> o.links.masterId
-            >> std::quoted(o.acceptDate) >> std::quoted(o.issueDate) >> st >> n)) return is;
+            >> std::quoted(o.acceptDate) >> std::quoted(o.issueDate) >> st)) return is;
+        if (serializationVersion >= 4) {
+            if (!(is >> o.workStarted >> n)) return is;
+        } else {
+            o.workStarted = st >= std::to_underlying(OrderStatus::InProgress);
+            if (!(is >> n)) return is;
+        }
         if (st < 0 || st > std::to_underlying(OrderStatus::Issued)) {
             is.setstate(std::ios::failbit);
             return is;
@@ -103,9 +117,10 @@ public:
             return is;
         }
         o.status = static_cast<OrderStatus>(st);
+        if (o.status >= OrderStatus::InProgress) o.workStarted = true;
         o.services.clear();
         for (std::size_t i = 0; i < n; ++i) {
-            auto s = Service::read(is, version2);
+            auto s = Service::read(is, serializationVersion);
             if (!s) {
                 is.setstate(std::ios::failbit);
                 return is;
@@ -129,6 +144,9 @@ private:
     Master* master = nullptr;
     std::vector<std::shared_ptr<Service>> services;
     OrderStatus status = OrderStatus::Accepted;
+    // Monotonic fact: once work has started, later administrative status changes
+    // must not make the order's reservations available for redistribution.
+    bool workStarted = false;
     std::string acceptDate;
     std::string issueDate;
     OrderLinks links;

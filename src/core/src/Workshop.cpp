@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <format>
 #include <memory>
+#include <limits>
 #include <ranges>
 #include <tuple>
 
@@ -99,10 +100,146 @@ namespace {
         actionLog.add(LogEntry(actionLog.nextId(), dates::now(), actor.login, actor.role, std::string(action), details));
     }
 
+    struct WorkloadTask {
+        int orderId = 0;
+        int masterId = 0;
+        std::string acceptDate;
+        std::string priorityDate;
+        double remainingHours = 0.0;
+        int progressPriority = 0;
+    };
+
+    double remainingWorkShare(OrderStatus status) {
+        switch (status) {
+            using enum OrderStatus;
+        case Accepted: return 1.0;
+        case Diagnostics: return 0.70;
+        case InProgress: return 0.35;
+        case Ready:
+        case Issued: return 0.0;
+        }
+        return 0.0;
+    }
+
+    bool hasPendingPartRequest(int orderId, const std::vector<PartRequest>& requests, int ignoredPartId = 0) {
+        return std::ranges::any_of(requests, [orderId, ignoredPartId](const PartRequest& request) {
+            return request.orderId == orderId && request.partId != ignoredPartId && !request.allocated;
+        });
+    }
+
+    std::vector<WorkloadTask> collectWorkloadTasks(const OrderRepo& orders,
+        const std::vector<PartRequest>& requests, int ignoredPartId = 0) {
+        std::vector<WorkloadTask> tasks;
+        tasks.reserve(orders.size());
+        for (const Order& order : orders) {
+            if (!order.getMaster() || order.getStatus() >= OrderStatus::Ready) continue;
+            // A repair cannot proceed until every requested part is allocated.
+            // For a part queue projection, only requests for that same part are
+            // ignored so competing orders can be compared as if it arrived now.
+            if (hasPendingPartRequest(order.getId(), requests, ignoredPartId)) continue;
+            const double remainingHours = order.estimatedLaborHours() * remainingWorkShare(order.getStatus());
+            if (remainingHours <= 0.001) continue;
+            tasks.push_back({ order.getId(), order.getMaster()->getId(), order.getAcceptDate(),
+                order.minimumTechnologyDate(), remainingHours, std::to_underlying(order.getStatus()) });
+        }
+        return tasks;
+    }
+
+    WorkloadSchedule buildWorkloadSchedule(std::vector<WorkloadTask> tasks, const std::string& todayText) {
+        constexpr double dailyCapacityHours = 8.0;
+        const auto parsedToday = dates::parse(todayText);
+        const dates::Day today = parsedToday.value_or(dates::Day{
+            std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now()) });
+
+        std::ranges::sort(tasks, [](const WorkloadTask& left, const WorkloadTask& right) {
+            if (left.masterId != right.masterId) return left.masterId < right.masterId;
+            if (left.priorityDate != right.priorityDate) return left.priorityDate < right.priorityDate;
+            if (left.progressPriority != right.progressPriority)
+                return left.progressPriority > right.progressPriority;
+            return left.orderId < right.orderId;
+        });
+
+        WorkloadSchedule schedule;
+        for (const WorkloadTask& task : tasks) {
+            auto accepted = dates::parse(task.acceptDate).value_or(today);
+            dates::Day day = accepted > today ? accepted : today;
+            double remaining = task.remainingHours;
+            std::size_t safetyDays = 0;
+            std::string laborCompletionDate;
+            while (remaining > 0.001 && safetyDays < 100000) {
+                while (dates::isNonWorkingDay(day) && safetyDays < 100000) {
+                    day += std::chrono::days{ 1 };
+                    ++safetyDays;
+                }
+                if (safetyDays >= 100000) break;
+
+                const std::string dayKey = dates::format(day);
+                PlannedWorkDay& dailyLoad = schedule.byMaster[task.masterId][dayKey];
+                const double available = dailyCapacityHours - dailyLoad.hours;
+                if (available <= 0.001) {
+                    day += std::chrono::days{ 1 };
+                    ++safetyDays;
+                    continue;
+                }
+
+                const double allocated = std::min(remaining, available);
+                dailyLoad.hours += allocated;
+                remaining = std::max(0.0, remaining - allocated);
+                dailyLoad.segments.push_back({ task.orderId, allocated, remaining });
+                laborCompletionDate = dayKey;
+                if (remaining > 0.001) {
+                    day += std::chrono::days{ 1 };
+                    ++safetyDays;
+                }
+            }
+
+            if (!laborCompletionDate.empty()) {
+                // Labour capacity determines when the master can finish the work.
+                // The optional catalog minimum is used only when a real technological
+                // reason requires additional lead time; its default value is zero.
+                const auto laborDate = dates::parse(laborCompletionDate);
+                const auto targetDate = dates::parse(task.priorityDate);
+                if (laborDate && targetDate && *targetDate > *laborDate)
+                    schedule.projectedCompletion[task.orderId] = task.priorityDate;
+                else
+                    schedule.projectedCompletion[task.orderId] = laborCompletionDate;
+            }
+        }
+        return schedule;
+    }
+
+    std::string projectedDateFor(const Order& order, const WorkloadSchedule& schedule) {
+        if (!order.getMaster() || order.getStatus() >= OrderStatus::Ready) return {};
+        const auto it = schedule.projectedCompletion.find(order.getId());
+        return it != schedule.projectedCompletion.end() ? it->second : std::string{};
+    }
+
+    std::string reservationPriorityDateFor(const Order& order, const OrderRepo& orders,
+        const std::vector<PartRequest>& requests) {
+        if (!order.getMaster() || order.getStatus() >= OrderStatus::Ready) return {};
+
+        // For queue comparison only, assume the candidate's outstanding parts
+        // arrive together. This gives blocked orders a conditional workload
+        // forecast without exposing it as the customer's committed due date.
+        std::vector<PartRequest> conditionalRequests;
+        conditionalRequests.reserve(requests.size());
+        for (const PartRequest& request : requests) {
+            if (request.orderId == order.getId() && !request.allocated) continue;
+            conditionalRequests.push_back(request);
+        }
+        const WorkloadSchedule conditionalSchedule = buildWorkloadSchedule(
+            collectWorkloadTasks(orders, conditionalRequests), dates::today());
+        return projectedDateFor(order, conditionalSchedule);
+    }
+
     struct ReservationCandidate {
         Order* order = nullptr;
         bool allocated = false;
         bool pending = false;
+        std::size_t requestIndex = 0;
+        bool canStart = false;
+        bool hasMaster = false;
+        std::string priorityDate;
     };
 
     struct ReservationContext {
@@ -112,63 +249,29 @@ namespace {
         LogRepo& actionLog;
         const Workshop::Actor& actor;
         PartReservationManager& manager;
+        const WorkloadSchedule& workload;
     };
 
     std::vector<ReservationCandidate> collectReservationCandidates(
-        OrderRepo& orders, const Part& part, const std::vector<PartRequest>& requests, int partId) {
+        OrderRepo& orders, const std::vector<PartRequest>& requests, int partId) {
         std::vector<ReservationCandidate> candidates;
-        for (Order& order : orders) {
-            if (order.getStatus() >= OrderStatus::Ready) continue;
-            const auto usedParts = order.getUsedParts();
-            const bool alreadyReserved = std::ranges::find(usedParts, &part) != usedParts.end();
-            if (alreadyReserved && order.getStatus() == OrderStatus::Accepted)
-                candidates.emplace_back(ReservationCandidate{ &order, true, false });
-        }
-
-        for (const PartRequest& request : requests) {
+        for (std::size_t index = 0; index < requests.size(); ++index) {
+            const PartRequest& request = requests[index];
             if (request.partId != partId) continue;
             const auto orderIt = orders.findIf([orderId = request.orderId](const Order& order) {
                 return order.getId() == orderId;
             });
             if (orderIt == orders.end() || orderIt->getStatus() >= OrderStatus::Ready) continue;
-            const bool alreadyListed = std::ranges::any_of(candidates, [orderId = request.orderId](const ReservationCandidate& candidate) {
-                return candidate.order->getId() == orderId;
-            });
-            if (!alreadyListed)
-                candidates.emplace_back(ReservationCandidate{ std::to_address(orderIt), false, true });
+            // A reservation belonging to a repair that has already started is
+            // locked. Pending requests of that same order may still compete for
+            // the missing component needed to resume the repair.
+            if (request.allocated && orderIt->hasStartedWork()) continue;
+            candidates.push_back({ std::to_address(orderIt), request.allocated, !request.allocated,
+                index, false, false, {} });
         }
         return candidates;
     }
 
-    void releaseReservation(ReservationCandidate& candidate, ReservationContext& context) {
-        candidate.order->removeUsedPart(&context.part);
-        context.part.addStock(1);
-        candidate.allocated = false;
-        candidate.pending = true;
-        const int orderId = candidate.order->getId();
-        if (const bool requestExists = std::ranges::any_of(context.requests,
-            [orderId, partId = context.partId](const PartRequest& request) {
-                return request.orderId == orderId && request.partId == partId;
-            }); !requestExists) {
-            context.requests.emplace_back(orderId, context.partId);
-        }
-        if (const Master* master = candidate.order->getMaster()) {
-            context.manager.addMasterNotification(master->getId(), std::format(
-                "Деталь «{}» снята с резерва заказа №{}: она передана заказу с более ранним дедлайном.",
-                context.part.getName(), orderId));
-        }
-        appendLog(context.actionLog, context.actor, "Перераспределение детали",
-            std::format("{} снята с заказа №{} в пользу более срочного заказа",
-                context.part.getName(), orderId));
-    }
-
-    void releaseExcessReservations(std::vector<ReservationCandidate>& candidates,
-        std::size_t winnerCount, ReservationContext& context) {
-        for (std::size_t index = winnerCount; index < candidates.size(); ++index) {
-            ReservationCandidate& candidate = candidates[index];
-            if (candidate.allocated) releaseReservation(candidate, context);
-        }
-    }
 
     void notifyPendingReservation(const ReservationCandidate& candidate, int requestingOrderId,
         const Part& part, PartReservationManager& manager) {
@@ -180,35 +283,95 @@ namespace {
         }
     }
 
-    void allocateWinningReservations(std::vector<ReservationCandidate>& candidates,
+    bool allocateWinningReservations(std::vector<ReservationCandidate>& candidates,
         std::size_t winnerCount, int requestingOrderId, ReservationContext& context) {
+        bool changed = false;
+        // First release losing pre-start reservations. The operation is performed
+        // inside one reconciliation pass, so no intermediate state is exposed.
+        for (std::size_t index = winnerCount; index < candidates.size(); ++index) {
+            ReservationCandidate& candidate = candidates[index];
+            if (!candidate.allocated) continue;
+            candidate.order->removeUsedPart(&context.part);
+            context.part.addStock(1);
+            context.requests[candidate.requestIndex].allocated = false;
+            candidate.allocated = false;
+            changed = true;
+            appendLog(context.actionLog, context.actor, "Резерв детали перераспределён",
+                std::format("{}: деталь «{}» освобождена из заказа №{} для более приоритетной заявки",
+                    orderLabel(*candidate.order), context.part.getName(), candidate.order->getId()));
+        }
+
         for (std::size_t index = 0; index < winnerCount; ++index) {
             ReservationCandidate& candidate = candidates[index];
             if (candidate.allocated) continue;
             context.part.writeOff(1);
             candidate.order->addUsedPart(&context.part);
+            context.requests[candidate.requestIndex].allocated = true;
+            candidate.allocated = true;
+            changed = true;
             notifyPendingReservation(candidate, requestingOrderId, context.part, context.manager);
             appendLog(context.actionLog, context.actor, "Деталь зарезервирована за заказом",
-                std::format("{}: заказ №{}, дедлайн {}", context.part.getName(), candidate.order->getId(),
-                    candidate.order->plannedDate()));
+                std::format("{}: заказ №{}, прогноз завершения {}",
+                    context.part.getName(), candidate.order->getId(),
+                    projectedDateFor(*candidate.order, context.workload)));
         }
+        return changed;
     }
 
-    void removeResolvedRequests(std::vector<PartRequest>& requests,
-        const std::vector<ReservationCandidate>& candidates, std::size_t winnerCount, int partId) {
-        const auto winnerEnd = candidates.begin() + static_cast<std::ptrdiff_t>(winnerCount);
-        std::erase_if(requests, [partId, &candidates, winnerEnd](const PartRequest& request) {
-            if (request.partId != partId) return false;
-            const int requestOrderId = request.orderId;
-            return std::ranges::any_of(candidates.begin(), winnerEnd, [requestOrderId](const ReservationCandidate& candidate) {
-                return candidate.order->getId() == requestOrderId;
-            });
-        });
-    }
 }
 
 Workshop::Workshop(std::string dataDir)
     : storage(std::move(dataDir)), partReservationManager(*this), accountManager_(*this) {}
+
+WorkloadSchedule Workshop::workloadSchedule(const std::string& today) const {
+    return buildWorkloadSchedule(collectWorkloadTasks(orders, partRequests), today);
+}
+
+std::string Workshop::projectedPlannedDate(int orderId, const std::string& today) const {
+    const Order& order = orders.findById(orderId);
+    if (order.getStatus() >= OrderStatus::Ready)
+        return {}; // Completed orders no longer need a future completion forecast.
+    if (isWaitingForParts(orderId))
+        return {}; // No honest completion date exists until all requested parts arrive.
+    if (!order.getMaster())
+        return {}; // An active order has no workload forecast until a master is assigned.
+
+    const WorkloadSchedule schedule = workloadSchedule(today);
+    return projectedDateFor(order, schedule);
+}
+
+bool Workshop::isWaitingForParts(int orderId) const {
+    return std::ranges::any_of(partRequests, [orderId](const PartRequest& request) {
+        return request.orderId == orderId && !request.allocated;
+    });
+}
+
+std::vector<std::string> Workshop::waitingPartNamesForOrder(int orderId) const {
+    std::vector<std::string> names;
+    for (const PartRequest& request : partRequests) {
+        if (request.orderId != orderId || request.allocated) continue;
+        const Part& part = parts.findById(request.partId);
+        if (std::ranges::find(names, part.getName()) == names.end())
+            names.push_back(part.getName());
+    }
+    return names;
+}
+
+std::string Workshop::previewPlannedDate(int masterId, const std::string& acceptDate,
+    double laborHours, int minimumTechnologyDays, const std::string& today) const {
+    if (masterId == 0) return {};
+    if (laborHours <= 0.001) return dates::addWorkdays(acceptDate, minimumTechnologyDays);
+
+    std::vector<WorkloadTask> tasks = collectWorkloadTasks(orders, partRequests);
+    const std::string targetDate = dates::addWorkdays(acceptDate, minimumTechnologyDays);
+    // The next generated order ID sorts after existing orders with the same target date/status.
+    tasks.push_back({ std::numeric_limits<int>::max(), masterId, acceptDate, targetDate,
+        laborHours, std::to_underlying(OrderStatus::Accepted) });
+
+    const WorkloadSchedule schedule = buildWorkloadSchedule(std::move(tasks), today);
+    const auto it = schedule.projectedCompletion.find(std::numeric_limits<int>::max());
+    return it != schedule.projectedCompletion.end() ? it->second : targetDate;
+}
 
 void Workshop::setActor(const std::string& login, Role role, int masterId) {
     actor = Actor{ login, role, masterId };
@@ -308,7 +471,7 @@ bool Workshop::addPart(const Part& part) {
         same->addStock(part.getQuantity());
         appendLog(actionLog, actor, "Деталь: приём партии (уже была на складе)", std::format("{}, количество +{}, остаток {}",
             same->getName(), part.getQuantity(), same->getQuantity()));
-        partReservationManager.reconcilePartRequests(same->getId());
+        partReservationManager.reconcileAllPartRequests();
         return true;
     }
     Part p = part;
@@ -334,7 +497,7 @@ void Workshop::updatePart(int id, const Part& part) {
     p.setId(id);
     parts.update(id, p);
     appendLog(actionLog, actor, "Деталь изменена", std::format("{} (id {}), остаток {}", part.getName(), id, part.getQuantity()));
-    if (part.getQuantity() > previousQuantity) partReservationManager.reconcilePartRequests(id);
+    if (part.getQuantity() > previousQuantity) partReservationManager.reconcileAllPartRequests();
 }
 
 void Workshop::adjustPartStock(int partId, int delta) {
@@ -345,14 +508,14 @@ void Workshop::adjustPartStock(int partId, int delta) {
         Part& part = parts.findById(partId);
         part.addStock(delta);
         appendLog(actionLog, actor, "Деталь: приём партии", std::format("{}, количество +{}, остаток {}", part.getName(), delta, part.getQuantity()));
-        partReservationManager.reconcilePartRequests(partId);
+        partReservationManager.reconcileAllPartRequests();
     }
     else if (delta < 0) {
         checkRoles(actor.role, { Master, Admin }, "детали списывает мастер");
         Part& part = parts.findById(partId);
         const int qty = -delta;
-        partReservationManager.reconcilePartRequests(partId);
         part.writeOff(qty);
+        partReservationManager.reconcileAllPartRequests();
         appendLog(actionLog, actor, "Деталь списана", std::format("{}, количество {}, остаток {}", part.getName(), qty, part.getQuantity()));
     }
 }
@@ -413,23 +576,23 @@ void Workshop::removePart(int id) {
 }
 
 void Workshop::removeOrder(int id) {
-    using enum OrderStatus;
     checkRoles(actor.role, { Role::Admin }, "удаляет администратор");
     Order& order = orders.findById(id);
     const std::string label = orderLabel(order);
     int returned = 0;
-    std::vector<int> returnedPartIds;
-    if (order.getStatus() < Ready) {
-        for (Part* p : order.getUsedParts()) {
-            p->addStock(1);
-            returnedPartIds.push_back(p->getId());
-            ++returned;
-        }
+
+    // Return only allocated components that have not been marked as installed.
+    // Consumed components remain written off even if the order is cancelled.
+    for (const PartRequest& request : partRequests) {
+        if (request.orderId != id || !request.allocated || request.consumed) continue;
+        Part& part = parts.findById(request.partId);
+        part.addStock(1);
+        ++returned;
     }
     std::erase_if(partRequests, [id](const PartRequest& request) { return request.orderId == id; });
     orders.removeById(id);
-    for (const int partId : returnedPartIds) partReservationManager.reconcilePartRequests(partId);
-    const std::string suffix = returned ? std::format(", возвращено деталей на склад: {}", returned) : "";
+    partReservationManager.reconcileAllPartRequests();
+    const std::string suffix = returned ? std::format(", возвращено неиспользованных деталей: {}", returned) : "";
     appendLog(actionLog, actor, "Заказ удалён", std::format("{}{}", label, suffix));
 }
 
@@ -467,6 +630,7 @@ void Workshop::assignMaster(int orderId, int masterId) {
     Master& master = masters.findById(masterId);
     order.assignMaster(&master);
     appendLog(actionLog, actor, "Мастер назначен", std::format("{}: {}", orderLabel(order), personName(master.getLastName(), master.getFirstName())));
+    partReservationManager.reconcileAllPartRequests();
 }
 
 void Workshop::takeOrder(int orderId) {
@@ -480,19 +644,26 @@ void Workshop::takeOrder(int orderId) {
         throw AccessDeniedException("сложный заказ (сложность 4–5) назначает ресепшен");
     order.assignMaster(&master);
     appendLog(actionLog, actor, "Заказ взят мастером", std::format("{}: {}", orderLabel(order), personName(master.getLastName(), master.getFirstName())));
+    partReservationManager.reconcileAllPartRequests();
 }
 
-void PartReservationManager::reconcilePartsForOrder(int orderId) {
+void PartReservationManager::reconcileAllPartRequests() {
     Workshop& workshop = workshop_;
-    const Order& order = workshop.orders.findById(orderId);
     std::vector<int> partIds;
-    for (const Part* part : order.getUsedParts()) partIds.push_back(part->getId());
-    for (const PartRequest& request : workshop.partRequests)
-        if (request.orderId == orderId) partIds.push_back(request.partId);
+    partIds.reserve(workshop.partRequests.size());
+    for (const PartRequest& request : workshop.partRequests) partIds.push_back(request.partId);
     std::ranges::sort(partIds);
     const auto uniqueRange = std::ranges::unique(partIds);
     partIds.erase(uniqueRange.begin(), uniqueRange.end());
-    for (const int partId : partIds) workshop.partReservationManager.reconcilePartRequests(partId);
+    // Allocating one component may make an order ready to start and thereby
+    // change its priority in another component's queue. Repeat until stable.
+    const std::size_t maxPasses = std::max<std::size_t>(2, partIds.size() + 1);
+    for (std::size_t pass = 0; pass < maxPasses; ++pass) {
+        bool changed = false;
+        for (const int partId : partIds)
+            changed = reconcilePartRequests(partId) || changed;
+        if (!changed) break;
+    }
 }
 
 void Workshop::addService(int orderId, std::shared_ptr<Service> service) {
@@ -502,7 +673,7 @@ void Workshop::addService(int orderId, std::shared_ptr<Service> service) {
     const std::string name = service ? service->getName() : "";
     order.addService(std::move(service));
     appendLog(actionLog, actor, "Услуга добавлена в заказ", std::format("{}: {}", orderLabel(order), name));
-    partReservationManager.reconcilePartsForOrder(orderId);
+    partReservationManager.reconcileAllPartRequests();
 }
 
 void Workshop::removeService(int orderId, std::size_t serviceIndex) {
@@ -513,7 +684,7 @@ void Workshop::removeService(int orderId, std::size_t serviceIndex) {
         ? order.getServices()[serviceIndex]->getName() : "";
     order.removeService(serviceIndex);
     appendLog(actionLog, actor, "Услуга удалена из заказа", std::format("{}: {}", orderLabel(order), name));
-    partReservationManager.reconcilePartsForOrder(orderId);
+    partReservationManager.reconcileAllPartRequests();
 }
 
 void PartReservationManager::addMasterNotification(int masterId, std::string message) {
@@ -536,43 +707,58 @@ std::vector<std::string> Workshop::takeNotifications(int masterId) {
 }
 
 std::vector<PartQueueEntry> Workshop::getPartQueue(int partId) const {
-    const Part& part = parts.findById(partId);
+    (void)parts.findById(partId);
     struct OrderedEntry {
         PartQueueEntry entry;
-        std::string acceptDate;
+        bool locked = false;
+        bool canStart = false;
+        std::string priorityDate;
+        bool hasMaster = false;
+        std::size_t requestSequence = 0;
     };
     std::vector<OrderedEntry> entries;
-
-    const auto addEntry = [&entries](const Order& order, bool allocated) {
-        const Master* master = order.getMaster();
-        entries.push_back({
-            { order.getId(), master ? personName(master->getLastName(), master->getFirstName()) : "Не назначен",
-              order.plannedDate(), statusToString(order.getStatus()), allocated },
-            order.getAcceptDate()
-        });
-    };
-
-    for (const Order& order : orders) {
-        if (order.getStatus() >= OrderStatus::Ready) continue;
-        if (std::ranges::find(order.getUsedParts(), &part) != order.getUsedParts().end())
-            addEntry(order, true);
-    }
-
-    for (const PartRequest& request : partRequests) {
+    for (std::size_t index = 0; index < partRequests.size(); ++index) {
+        const PartRequest& request = partRequests[index];
         if (request.partId != partId) continue;
         const auto it = orders.findIf([&request](const Order& order) {
             return order.getId() == request.orderId;
         });
         if (it == orders.end() || it->getStatus() >= OrderStatus::Ready) continue;
-        const bool alreadyAllocated = std::ranges::any_of(entries, [&request](const OrderedEntry& entry) {
-            return entry.entry.orderId == request.orderId && entry.entry.allocated;
+        const Order& order = *it;
+        const Master* master = order.getMaster();
+        const bool waitingForOtherParts = hasPendingPartRequest(order.getId(), partRequests, partId);
+        const bool canStart = !waitingForOtherParts;
+        const std::string projected = reservationPriorityDateFor(order, orders, partRequests);
+        entries.push_back({
+            { order.getId(), master ? personName(master->getLastName(), master->getFirstName()) : "Не назначен",
+              canStart ? projected : std::string{}, statusToString(order.getStatus()),
+              request.allocated, waitingForOtherParts },
+            request.allocated && order.hasStartedWork(), canStart, projected,
+            master != nullptr, index
         });
-        if (!alreadyAllocated) addEntry(*it, false);
     }
 
-    std::ranges::sort(entries, [](const OrderedEntry& left, const OrderedEntry& right) {
-        return std::tuple{ left.entry.plannedDate, left.acceptDate, left.entry.orderId } <
-            std::tuple{ right.entry.plannedDate, right.acceptDate, right.entry.orderId };
+    const auto allHaveForecast = [&entries](bool canStart) {
+        bool found = false;
+        for (const OrderedEntry& entry : entries) {
+            if (entry.locked || entry.canStart != canStart) continue;
+            found = true;
+            if (entry.priorityDate.empty()) return false;
+        }
+        return found;
+    };
+    const bool readyGroupHasForecasts = allHaveForecast(true);
+    const bool blockedGroupHasForecasts = allHaveForecast(false);
+
+    std::ranges::stable_sort(entries, [readyGroupHasForecasts, blockedGroupHasForecasts](
+        const OrderedEntry& left, const OrderedEntry& right) {
+        if (left.locked != right.locked) return left.locked;
+        if (left.canStart != right.canStart) return left.canStart;
+        const bool compareForecasts = left.canStart ? readyGroupHasForecasts : blockedGroupHasForecasts;
+        if (compareForecasts && left.priorityDate != right.priorityDate)
+            return left.priorityDate < right.priorityDate;
+        if (left.hasMaster != right.hasMaster) return left.hasMaster;
+        return left.requestSequence < right.requestSequence;
     });
 
     std::vector<PartQueueEntry> result;
@@ -581,28 +767,58 @@ std::vector<PartQueueEntry> Workshop::getPartQueue(int partId) const {
     return result;
 }
 
-void PartReservationManager::reconcilePartRequests(int partId, int requestingOrderId) {
+bool PartReservationManager::reconcilePartRequests(int partId, int requestingOrderId) {
     Workshop& workshop = workshop_;
     Part& part = workshop.parts.findById(partId);
-    auto candidates = collectReservationCandidates(workshop.orders, part, workshop.partRequests, partId);
-    if (candidates.empty()) return;
+    auto candidates = collectReservationCandidates(workshop.orders, workshop.partRequests, partId);
+    if (candidates.empty()) return false;
 
-    std::ranges::sort(candidates, [](const ReservationCandidate& left, const ReservationCandidate& right) {
-        return std::tuple{ left.order->plannedDate(), left.order->getAcceptDate(), left.order->getId() } <
-            std::tuple{ right.order->plannedDate(), right.order->getAcceptDate(), right.order->getId() };
-    });
+    const WorkloadSchedule workload = buildWorkloadSchedule(
+        collectWorkloadTasks(workshop.orders, workshop.partRequests, partId), dates::today());
 
-    const auto reservedCount = static_cast<std::size_t>(std::ranges::count_if(
+    // A started repair's allocated parts are locked and omitted from candidates.
+    // All other reservations may be moved to a more urgent request. Priority:
+    // can start immediately -> earlier forecast (when both exist) -> assigned
+    // master (when forecasts tie/are unavailable) -> original FIFO sequence.
+    for (ReservationCandidate& candidate : candidates) {
+        candidate.canStart = !hasPendingPartRequest(
+            candidate.order->getId(), workshop.partRequests, partId);
+        candidate.hasMaster = candidate.order->getMaster() != nullptr;
+        candidate.priorityDate = reservationPriorityDateFor(
+            *candidate.order, workshop.orders, workshop.partRequests);
+    }
+    const auto allCandidatesHaveForecast = [&candidates](bool canStart) {
+        bool found = false;
+        for (const ReservationCandidate& candidate : candidates) {
+            if (candidate.canStart != canStart) continue;
+            found = true;
+            if (candidate.priorityDate.empty()) return false;
+        }
+        return found;
+    };
+    const bool readyGroupHasForecasts = allCandidatesHaveForecast(true);
+    const bool blockedGroupHasForecasts = allCandidatesHaveForecast(false);
+
+    std::ranges::stable_sort(candidates,
+        [readyGroupHasForecasts, blockedGroupHasForecasts](
+            const ReservationCandidate& left, const ReservationCandidate& right) {
+            if (left.canStart != right.canStart) return left.canStart;
+            const bool compareForecasts = left.canStart ? readyGroupHasForecasts : blockedGroupHasForecasts;
+            if (compareForecasts && left.priorityDate != right.priorityDate)
+                return left.priorityDate < right.priorityDate;
+            if (left.hasMaster != right.hasMaster) return left.hasMaster;
+            return left.requestIndex < right.requestIndex;
+        });
+
+    const auto currentlyAllocated = static_cast<std::size_t>(std::ranges::count_if(
         candidates, [](const ReservationCandidate& candidate) { return candidate.allocated; }));
-    const auto capacity = static_cast<std::size_t>(part.getQuantity()) + reservedCount;
-    const auto winnerCount = std::min(capacity, candidates.size());
+    const auto availableStock = static_cast<std::size_t>(std::max(0, part.getQuantity()));
+    const auto winnerCount = std::min(currentlyAllocated + availableStock, candidates.size());
 
     ReservationContext context{
-        part, workshop.partRequests, partId, workshop.actionLog, workshop.actor, *this
+        part, workshop.partRequests, partId, workshop.actionLog, workshop.actor, *this, workload
     };
-    releaseExcessReservations(candidates, winnerCount, context);
-    allocateWinningReservations(candidates, winnerCount, requestingOrderId, context);
-    removeResolvedRequests(workshop.partRequests, candidates, winnerCount, partId);
+    return allocateWinningReservations(candidates, winnerCount, requestingOrderId, context);
 }
 
 PartRequestResult Workshop::requestPartForOrder(int orderId, int partId) {
@@ -613,30 +829,34 @@ PartRequestResult Workshop::requestPartForOrder(int orderId, int partId) {
     if (!order.getWatch() || !part.isCompatibleWith(*order.getWatch()))
         throw InvalidInputException("Деталь не указана как совместимая с этой моделью часов");
 
-    if (std::ranges::find(order.getUsedParts(), &part) != order.getUsedParts().end())
-        return { true, orderId, 0 };
-
-    if (std::ranges::any_of(partRequests, [orderId, partId](const PartRequest& request) {
+    if (const auto existing = std::ranges::find_if(partRequests, [orderId, partId](const PartRequest& request) {
         return request.orderId == orderId && request.partId == partId;
-    })) {
-        return { false, 0, static_cast<int>(std::ranges::count_if(partRequests,
-            [partId](const PartRequest& request) { return request.partId == partId; })) };
+    }); existing != partRequests.end()) {
+        const int waiting = static_cast<int>(std::ranges::count_if(partRequests,
+            [partId](const PartRequest& request) { return request.partId == partId && !request.allocated; }));
+        return { existing->allocated, existing->allocated ? orderId : 0, waiting, isWaitingForParts(orderId) };
     }
+    if (std::ranges::find(order.getUsedParts(), &part) != order.getUsedParts().end())
+        return { true, orderId, 0, isWaitingForParts(orderId) };
 
-    partRequests.emplace_back(PartRequest{ orderId, partId });
-    appendLog(actionLog, actor, "Запрос детали для заказа",
-        std::format("{}: заказ №{}, дедлайн {}", part.getName(), orderId, order.plannedDate()));
-    partReservationManager.reconcilePartRequests(partId, orderId);
+    partRequests.emplace_back(PartRequest{ orderId, partId, false });
+    partReservationManager.reconcileAllPartRequests();
 
     const bool allocated = std::ranges::find(order.getUsedParts(), &part) != order.getUsedParts().end();
+    const bool stillWaitingForParts = isWaitingForParts(orderId);
+    const std::string projected = projectedPlannedDate(orderId, dates::today());
+    appendLog(actionLog, actor, "Запрос детали для заказа",
+        std::format("{}: заказ №{}, {}", part.getName(), orderId,
+            stillWaitingForParts
+                ? "заказ приостановлен до резервирования всех требуемых комплектующих"
+                : "деталь зарезервирована; прогноз завершения " + projected));
     const int winnerId = allocated ? orderId : [this, &part] {
-        for (const Order& candidate : orders)
-            if (std::ranges::find(candidate.getUsedParts(), &part) != candidate.getUsedParts().end())
-                return candidate.getId();
+        for (const PartRequest& request : partRequests)
+            if (request.partId == part.getId() && request.allocated) return request.orderId;
         return 0;
     }();
     const auto waiting = static_cast<int>(std::ranges::count_if(partRequests,
-        [partId](const PartRequest& request) { return request.partId == partId; }));
+        [partId](const PartRequest& request) { return request.partId == partId && !request.allocated; }));
     if (!allocated && order.getMaster()) {
         const auto winner = orders.findIf([winnerId](const Order& candidate) {
             return winnerId != 0 && candidate.getId() == winnerId;
@@ -647,16 +867,17 @@ PartRequestResult Workshop::requestPartForOrder(int orderId, int partId) {
             ? std::format("Сейчас деталь закреплена за заказом №{} другого мастера.", winnerId)
             : "Свободного экземпляра детали сейчас нет.";
         partReservationManager.addMasterNotification(order.getMaster()->getId(), std::format(
-            "Запрос детали «{}» для заказа №{} ожидает. {} Приоритет определяется ближайшим дедлайном.",
-            part.getName(), orderId, reason));
+            "Заказ №{} приостановлен: деталь «{}» ожидает поступления или освобождения. {} "
+            "После резервирования всех требуемых комплектующих прогноз готовности будет пересчитан.",
+            orderId, part.getName(), reason));
     }
-    return { allocated, winnerId, waiting };
+    return { allocated, winnerId, waiting, stillWaitingForParts };
 }
 
 void Workshop::addUsedPart(int orderId, int partId) {
     const PartRequestResult result = requestPartForOrder(orderId, partId);
     if (!result.allocatedToCurrentOrder)
-        throw OutOfStockException("Деталь поставлена в очередь ожидания; приоритет определяется ближайшим дедлайном");
+        throw OutOfStockException("Заказ приостановлен: деталь поставлена в очередь ожидания. Прогноз готовности будет пересчитан после её резервирования.");
 }
 
 void Workshop::removeUsedPart(int orderId, int partId) {
@@ -664,57 +885,96 @@ void Workshop::removeUsedPart(int orderId, int partId) {
     Part& part = parts.findById(partId);
     checkOrderAccess(actor, order, { Role::Admin }, "деталь из заказа убирает мастер своего заказа");
     requireEditable(order);
+    if (order.hasStartedWork())
+        throw InvalidInputException("Нельзя снимать резерв детали после начала ремонта");
     order.removeUsedPart(&part);
+    std::erase_if(partRequests, [orderId, partId](const PartRequest& request) {
+        return request.orderId == orderId && request.partId == partId;
+    });
     part.addStock(1);
     appendLog(actionLog, actor, "Деталь убрана из заказа",
         std::format("{}: {}, количество 1, остаток {}", orderLabel(order), part.getName(), part.getQuantity()));
-    partReservationManager.reconcilePartRequests(partId);
+    partReservationManager.reconcileAllPartRequests();
+}
+
+void Workshop::markPartConsumed(int orderId, int partId) {
+    Order& order = orders.findById(orderId);
+    checkOrderAccess(actor, order, { Role::Admin }, "установку детали отмечает мастер своего заказа");
+    if (!order.hasStartedWork())
+        throw InvalidInputException("Отметить деталь установленной можно после начала ремонта");
+    const auto request = std::ranges::find_if(partRequests, [orderId, partId](const PartRequest& item) {
+        return item.orderId == orderId && item.partId == partId && item.allocated;
+    });
+    if (request == partRequests.end())
+        throw InvalidInputException("Деталь не зарезервирована за этим заказом");
+    if (request->consumed) return;
+    request->consumed = true;
+    appendLog(actionLog, actor, "Деталь установлена",
+        std::format("{}: деталь «{}»", orderLabel(order), parts.findById(partId).getName()));
 }
 
 bool Workshop::isStatusAllowed(Role who, OrderStatus current, OrderStatus next) {
     using enum OrderStatus;
     using enum Role;
 
-    if (who == Admin) return true;
-    if (who == Guest) return false;
-    if (current == Issued) return false;
+    if (who == Admin) return true; // Administrative correction may move either direction.
+    if (who == Guest || next <= current || current == Issued) return false;
     if (who == Master)
         return next == Diagnostics || next == InProgress || next == Ready;
-    return next == Issued && current == Ready;
+    return who == Reception && next == Issued && current == Ready;
 }
 
 void Workshop::changeStatus(int orderId, OrderStatus next) {
     using enum OrderStatus;
     Order& order = orders.findById(orderId);
-    const OrderStatus prev = order.getStatus();
-    if (next == prev) return;
+    const OrderStatus previous = order.getStatus();
+    if (next == previous) return;
 
+    const bool administratorOverride = actor.role == Role::Admin;
     if (actor.role == Role::Master &&
         (!order.getMaster() || order.getMaster()->getId() != actor.masterId))
         throw AccessDeniedException("статус заказа меняет мастер, который его взял");
-    if (!isStatusAllowed(actor.role, prev, next)) {
-        if (prev == Issued)
+    if (!isStatusAllowed(actor.role, previous, next)) {
+        if (previous == Issued)
             throw AccessDeniedException("выданный заказ может изменить только администратор");
         if (next == Issued && actor.role == Role::Reception)
             throw InvalidInputException("Выдать можно только готовый заказ");
         if (next == Issued)
             throw AccessDeniedException("выдачу заказа клиенту оформляет ресепшен");
         throw AccessDeniedException(
-            std::format("эта роль не может установить статус «{}»", statusToString(next)));
+            std::format("эта роль не может установить статус «{}» или выполнить обратный переход", statusToString(next)));
     }
-    if (next == Issued && prev != Ready && actor.role != Role::Admin)
-        throw InvalidInputException("Выдать можно только готовый заказ");
-    if (next >= InProgress && !order.getMaster())
+
+    // Ordinary staff cannot bypass prerequisites. An administrator may correct
+    // an inconsistent record, but the monotonic workStarted flag is still set.
+    if (!administratorOverride && next >= InProgress && !order.getMaster())
         throw InvalidInputException("Мастер не назначен (нужен для статусов «В работе», «Готов», «Выдан»)");
+    if (!administratorOverride && next >= InProgress && isWaitingForParts(orderId))
+        throw InvalidInputException("Заказ приостановлен: нельзя продолжить или завершить ремонт, пока не поступят и не будут зарезервированы все требуемые детали");
+    if (!administratorOverride && next == Issued && previous != Ready)
+        throw InvalidInputException("Выдать можно только готовый заказ");
 
     order.setStatus(next);
+    if (next >= InProgress) order.markWorkStarted();
+
     if (next >= Ready) {
-        std::erase_if(partRequests, [orderId](const PartRequest& request) { return request.orderId == orderId; });
+        // Once the repair is completed, every still allocated component is
+        // considered installed; only unresolved requests are discarded.
+        for (PartRequest& request : partRequests) {
+            if (request.orderId == orderId && request.allocated) request.consumed = true;
+        }
+        std::erase_if(partRequests, [orderId](const PartRequest& request) {
+            return request.orderId == orderId && !request.allocated;
+        });
     }
+
     if (next == Issued) order.setIssueDate(dates::today());
-    else if (prev == Issued) order.setIssueDate("");
+    else if (previous == Issued) order.setIssueDate("");
+
     appendLog(actionLog, actor, "Смена статуса",
-        std::format("{}: {} → {}", orderLabel(order), statusToString(prev), statusToString(next)));
+        std::format("{}: {} → {}{}", orderLabel(order), statusToString(previous), statusToString(next),
+            administratorOverride ? " (административное изменение)" : ""));
+    partReservationManager.reconcileAllPartRequests();
 }
 
 

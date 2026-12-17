@@ -1,7 +1,9 @@
 #include "FileStorage.h"
 
 #include <filesystem>
+#include <algorithm>
 #include <array>
+#include <charconv>
 #include <fstream>
 #include <optional>
 #include <iomanip>
@@ -214,9 +216,9 @@ void FileStorage::saveAll(const Workshop& w) const {
     });
 
     writeFile(partRequestsFile, [&w](auto& out) {
-        out << w.partRequests.size() << '\n';
+        out << "PART_REQUESTS_V3 " << w.partRequests.size() << '\n';
         for (const PartRequest& request : w.partRequests)
-            out << request.orderId << ' ' << request.partId << '\n';
+            out << request.orderId << ' ' << request.partId << ' ' << request.allocated << ' ' << request.consumed << '\n';
     });
 
     writeFile(notificationsFile, [&w](auto& out) {
@@ -271,22 +273,61 @@ void FileStorage::loadPartRequests(Workshop& workshop) const {
     std::ifstream input(path(partRequestsFile));
     if (!input) return;
 
+    std::string firstToken;
+    if (!(input >> firstToken)) throw FileCorruptedException(partRequestsFile);
+    const bool version3 = firstToken == "PART_REQUESTS_V3";
+    const bool version2 = firstToken == "PART_REQUESTS_V2" || version3;
     std::size_t count = 0;
-    if (!(input >> count) || count > 100000)
-        throw FileCorruptedException(partRequestsFile);
+    if (version2) {
+        if (!(input >> count)) throw FileCorruptedException(partRequestsFile);
+    } else {
+        const auto [end, error] = std::from_chars(firstToken.data(),
+            firstToken.data() + firstToken.size(), count);
+        if (error != std::errc{} || end != firstToken.data() + firstToken.size())
+            throw FileCorruptedException(partRequestsFile);
+    }
+    if (count > 100000) throw FileCorruptedException(partRequestsFile);
 
     for (std::size_t index = 0; index < count; ++index) {
         PartRequest request;
         if (!(input >> request.orderId >> request.partId))
             throw FileCorruptedException(partRequestsFile);
+        if (version2 && !(input >> request.allocated))
+            throw FileCorruptedException(partRequestsFile);
+        if (version3 && !(input >> request.consumed))
+            throw FileCorruptedException(partRequestsFile);
 
-        const bool orderExists = workshop.orders.findIf([orderId = request.orderId](const Order& order) {
+        const auto orderIt = workshop.orders.findIf([orderId = request.orderId](const Order& order) {
             return order.getId() == orderId;
-        }) != workshop.orders.end();
+        });
         const bool partExists = workshop.parts.findIf([partId = request.partId](const Part& part) {
             return part.getId() == partId;
         }) != workshop.parts.end();
-        if (orderExists && partExists) workshop.partRequests.emplace_back(request);
+        if (orderIt != workshop.orders.end() && partExists) {
+            if (version2 && !version3)
+                request.consumed = request.allocated && orderIt->hasStartedWork();
+            workshop.partRequests.emplace_back(request);
+        }
+    }
+
+    // Older versions stored only waiting requests. Reconstruct allocated
+    // reservations from each order's persisted part list so they can be
+    // protected or redistributed according to the new workStarted flag.
+    for (const Order& order : workshop.orders) {
+        for (const Part* part : order.getUsedParts()) {
+            const auto existing = std::ranges::find_if(workshop.partRequests,
+                [&order, part](const PartRequest& request) {
+                    return request.orderId == order.getId() && request.partId == part->getId();
+                });
+            if (existing != workshop.partRequests.end()) {
+                // In legacy files an allocated component may not have had its own
+                // reservation record. The presence in usedParts is authoritative.
+                existing->allocated = true;
+                if (!version3 && order.hasStartedWork()) existing->consumed = true;
+            } else if (order.getStatus() < OrderStatus::Ready) {
+                workshop.partRequests.push_back({ order.getId(), part->getId(), true, order.hasStartedWork() });
+            }
+        }
     }
 }
 

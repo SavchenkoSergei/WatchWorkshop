@@ -220,5 +220,11 @@ void ContextMenuBuilder::addOrderPartMenu(OrderMenuContext& ctx) const {
     const int id = ctx.id;
     add("Запросить деталь…", MainWindow::WorkshopStaff,
         [this, id] { win->dialogController.addPartToOrder(id); });
-    add("Убрать деталь из заказа…", MainWindow::WorkshopStaff, [this] { win->onOrderItem(1, true); });
+    if (ctx.order->hasStartedWork()) {
+        add("Отметить установленную деталь…", MainWindow::WorkshopStaff,
+            [this, id] { win->dialogController.markPartConsumed(id); });
+    } else {
+        add("Убрать деталь из заказа…", MainWindow::WorkshopStaff,
+            [this] { win->onOrderItem(1, true); });
+    }
 }

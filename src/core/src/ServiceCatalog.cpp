@@ -76,6 +76,7 @@ namespace {
         int standard = 0;
         bool hasStandard = false;
         bool hasLaborHours = false;
+        bool hasMinimumTechnologyDays = false;
     };
 
     void readOptionalServiceFields(
@@ -95,12 +96,20 @@ namespace {
         fields.hasLaborHours = true;
 
         row >> std::ws;
+        if (row.eof()) return;
+
+        if (!(row >> item.minimumTechnologyDays))
+            throw FileCorruptedException("service catalog");
+        fields.hasMinimumTechnologyDays = true;
+
+        row >> std::ws;
         if (!row.eof()) throw FileCorruptedException("service catalog");
     }
 
     bool validServiceTemplate(const ServiceTemplate& item) {
         if (item.name.empty() || item.name.size() > 80 || item.basePrice < 0 || !std::isfinite(item.basePrice) ||
-            !std::isfinite(item.estimatedLaborHours) || item.estimatedLaborHours < 0.25 || item.estimatedLaborHours > 80.0)
+            !std::isfinite(item.estimatedLaborHours) || item.estimatedLaborHours < 0.25 || item.estimatedLaborHours > 80.0 ||
+            item.minimumTechnologyDays < 0 || item.minimumTechnologyDays > 365)
             return false;
         if (std::ranges::find(Watch::mechanismTypes(), item.mechanism) == Watch::mechanismTypes().end())
             return false;
@@ -118,6 +127,8 @@ namespace {
             format.requiredVersion = 2;
         } else if (header == "SERVICES_V3") {
             format.requiredVersion = 3;
+        } else if (header == "SERVICES_V4") {
+            format.requiredVersion = 4;
         } else {
             const auto [ptr, error] = std::from_chars(header.data(), header.data() + header.size(), format.count);
             if (error != std::errc{} || ptr != header.data() + header.size())
@@ -151,6 +162,7 @@ namespace {
         parsed.version = 1;
         if (optionalFields.hasStandard) parsed.version = 2;
         if (optionalFields.hasLaborHours) parsed.version = 3;
+        if (optionalFields.hasMinimumTechnologyDays) parsed.version = 4;
         if (format.requiredVersion != 0 && parsed.version != format.requiredVersion)
             throw FileCorruptedException("service catalog");
 
@@ -182,11 +194,12 @@ std::vector<const ServiceTemplate*> ServiceCatalog::forMechanism(std::string_vie
 
 void ServiceCatalog::writeAll(std::ostream& out) {
     const auto& templates = all();
-    out << templates.size() << '\n';
+    out << "SERVICES_V4\n" << templates.size() << '\n';
     for (const ServiceTemplate& item : templates) {
         out << std::quoted(item.name) << ' ' << std::quoted(item.mechanism) << ' '
             << std::format("{:.10g}", item.basePrice) << ' ' << std::to_underlying(item.extra) << ' '
-            << (item.standard ? 1 : 0) << ' ' << std::format("{:.10g}", item.estimatedLaborHours) << '\n';
+            << (item.standard ? 1 : 0) << ' ' << std::format("{:.10g}", item.estimatedLaborHours) << ' '
+            << item.minimumTechnologyDays << '\n';
     }
 }
 
@@ -281,7 +294,10 @@ std::shared_ptr<Service> ServiceCatalog::create(const ServiceTemplate& t, int co
     case Complications: functions = extraValue; break;
     }
 
-    if (t.mechanism == "кварцевый") return std::make_shared<QuartzRepairService>(name, base, complexity, laborHours);
-    if (t.mechanism == "механический") return std::make_shared<MechanicalRepairService>(name, base, complexity, level, laborHours);
-    return std::make_shared<ChronographRepairService>(name, base, complexity, functions, laborHours);
+    if (t.mechanism == "кварцевый")
+        return std::make_shared<QuartzRepairService>(name, base, complexity, laborHours, t.minimumTechnologyDays);
+    if (t.mechanism == "механический")
+        return std::make_shared<MechanicalRepairService>(name, base, complexity, level, laborHours, t.minimumTechnologyDays);
+    return std::make_shared<ChronographRepairService>(name, base, complexity, functions, laborHours,
+        t.minimumTechnologyDays);
 }
