@@ -34,6 +34,11 @@ struct PartRequest {
     bool consumed = false;  // true: installed; consumed parts are not returned on cancellation.
 };
 
+enum class PartRemovalDisposition {
+    ReturnToStock,
+    WriteOff
+};
+
 struct MasterNotification {
     int masterId = 0;
     std::string message;
@@ -129,7 +134,7 @@ public:
     PartRequestResult requestPartForOrder(int orderId, int partId);
     std::vector<PartQueueEntry> getPartQueue(int partId) const;
     std::vector<std::string> takeNotifications(int masterId);
-    void removeUsedPart(int orderId, int partId);
+    void removeUsedPart(int orderId, int partId, PartRemovalDisposition disposition);
     void markPartConsumed(int orderId, int partId);
 
     void changeStatus(int orderId, OrderStatus newStatus);

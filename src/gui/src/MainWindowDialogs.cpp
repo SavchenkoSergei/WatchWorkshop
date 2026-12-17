@@ -865,18 +865,70 @@ void MainWindowDialogs::addPartToOrderImpl(int orderId) {
 }
 
 void MainWindowDialogs::removePartFromOrder(int orderId) {
-    Choices used;
-    for (const Part* p : mainWindow.workshop->orders.findById(orderId).getUsedParts()) {
-        const bool alreadyAdded = std::ranges::any_of(used, [p](const Choice& c) { return c.id == p->getId(); });
+    Choices removable;
+    const auto& requests = mainWindow.workshop->partRequests;
+    for (const PartRequest& request : requests) {
+        if (request.orderId != orderId || request.consumed) continue;
+        const Part& part = mainWindow.workshop->parts.findById(request.partId);
+        const QString state = request.allocated
+            ? QStringLiteral(" (зарезервирована)")
+            : QStringLiteral(" (ожидает поступления)");
+        const bool alreadyAdded = std::ranges::any_of(removable, [&request](const Choice& c) {
+            return c.id == request.partId;
+        });
         if (!alreadyAdded) {
-            used.push_back(Choice{ p->getId(), QString::fromStdString(p->getName()), 0, "", "" });
+            removable.push_back(Choice{ request.partId,
+                QString::fromStdString(part.getName()) + state, 0, "", "" });
         }
     }
 
-    int partId = 0;
-    if (!mainWindow.pick("Убрать деталь из заказа", used, partId)) return;
+    if (removable.isEmpty()) {
+        QMessageBox::information(&mainWindow, "Убрать деталь из заказа",
+            "Нет деталей, которые можно убрать. Установленные или израсходованные детали остаются в паспорте заказа.");
+        return;
+    }
 
-    mainWindow.workshop->removeUsedPart(orderId, partId);
+    int partId = 0;
+    if (!mainWindow.pick("Убрать деталь из заказа", removable, partId)) return;
+
+    const auto request = std::ranges::find_if(requests, [orderId, partId](const PartRequest& item) {
+        return item.orderId == orderId && item.partId == partId;
+    });
+    if (request == requests.end()) return;
+
+    PartRemovalDisposition disposition = PartRemovalDisposition::ReturnToStock;
+    if (!request->allocated) {
+        if (QMessageBox::question(&mainWindow, "Отменить ожидание детали?",
+            "Деталь ещё не зарезервирована и не изымалась со склада.\n"
+            "Отменить запрос? Остаток склада не изменится.") != QMessageBox::Yes) return;
+    } else {
+        const QString partName = QString::fromStdString(mainWindow.workshop->parts.findById(partId).getName());
+        const QString prompt = QStringLiteral("Деталь: «") + partName +
+            QStringLiteral("»\n\n"
+                "Вернуть на склад — если деталь не использовалась и пригодна для повторного применения.\n"
+                "Списать — если деталь повреждена или стала непригодной. В паспорт ремонта она не попадёт.\n\n"
+                "Если деталь уже установлена, сначала отметьте её как установленную — удалять её из паспорта нельзя.");
+        QMessageBox decision(QMessageBox::Question, "Что сделать с деталью?",
+            prompt,
+            QMessageBox::NoButton, &mainWindow);
+        QPushButton* returnButton = decision.addButton("Вернуть на склад", QMessageBox::AcceptRole);
+        QPushButton* writeOffButton = decision.addButton("Списать", QMessageBox::DestructiveRole);
+        decision.addButton(QMessageBox::Cancel);
+        decision.setDefaultButton(returnButton);
+        decision.exec();
+
+        if (decision.clickedButton() == returnButton) {
+            disposition = PartRemovalDisposition::ReturnToStock;
+        }
+        else if (decision.clickedButton() == writeOffButton) {
+            disposition = PartRemovalDisposition::WriteOff;
+        }
+        else {
+            return;
+        }
+    }
+
+    mainWindow.workshop->removeUsedPart(orderId, partId, disposition);
     mainWindow.refreshTab(MainWindow::OrdersTab);
     mainWindow.refreshTab(MainWindow::PartsTab);
 }

@@ -223,8 +223,7 @@ void ContextMenuBuilder::addOrderPartMenu(OrderMenuContext& ctx) const {
     if (ctx.order->hasStartedWork()) {
         add("Отметить установленную деталь…", MainWindow::WorkshopStaff,
             [this, id] { win->dialogController.markPartConsumed(id); });
-    } else {
-        add("Убрать деталь из заказа…", MainWindow::WorkshopStaff,
-            [this] { win->onOrderItem(1, true); });
     }
+    add("Убрать деталь из заказа…", MainWindow::WorkshopStaff,
+        [this] { win->onOrderItem(1, true); });
 }

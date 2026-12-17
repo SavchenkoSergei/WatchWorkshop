@@ -880,20 +880,40 @@ void Workshop::addUsedPart(int orderId, int partId) {
         throw OutOfStockException("Заказ приостановлен: деталь поставлена в очередь ожидания. Прогноз готовности будет пересчитан после её резервирования.");
 }
 
-void Workshop::removeUsedPart(int orderId, int partId) {
+void Workshop::removeUsedPart(int orderId, int partId, PartRemovalDisposition disposition) {
     Order& order = orders.findById(orderId);
     Part& part = parts.findById(partId);
     checkOrderAccess(actor, order, { Role::Admin }, "деталь из заказа убирает мастер своего заказа");
     requireEditable(order);
-    if (order.hasStartedWork())
-        throw InvalidInputException("Нельзя снимать резерв детали после начала ремонта");
-    order.removeUsedPart(&part);
-    std::erase_if(partRequests, [orderId, partId](const PartRequest& request) {
-        return request.orderId == orderId && request.partId == partId;
+
+    const auto request = std::ranges::find_if(partRequests, [orderId, partId](const PartRequest& item) {
+        return item.orderId == orderId && item.partId == partId;
     });
-    part.addStock(1);
-    appendLog(actionLog, actor, "Деталь убрана из заказа",
-        std::format("{}: {}, количество 1, остаток {}", orderLabel(order), part.getName(), part.getQuantity()));
+    if (request == partRequests.end())
+        throw InvalidInputException("Запрос детали не найден в этом заказе");
+    if (request->consumed)
+        throw InvalidInputException("Установленную или израсходованную деталь нельзя убрать из паспорта заказа");
+
+    const bool wasAllocated = request->allocated;
+    if (wasAllocated) order.removeUsedPart(&part);
+    std::erase_if(partRequests, [orderId, partId](const PartRequest& item) {
+        return item.orderId == orderId && item.partId == partId;
+    });
+
+    // A waiting request has not taken a physical item from stock, so cancelling
+    // it must not change the inventory regardless of the selected disposition.
+    const bool returnedToStock = wasAllocated && disposition == PartRemovalDisposition::ReturnToStock;
+    if (returnedToStock) part.addStock(1);
+
+    if (!wasAllocated) {
+        appendLog(actionLog, actor, "Ожидающий запрос детали отменён",
+            std::format("{}: {} (деталь не резервировалась, остаток {})",
+                orderLabel(order), part.getName(), part.getQuantity()));
+    } else {
+        appendLog(actionLog, actor,
+            returnedToStock ? "Деталь убрана из заказа и возвращена на склад" : "Деталь убрана из заказа и списана",
+            std::format("{}: {}, количество 1, остаток {}", orderLabel(order), part.getName(), part.getQuantity()));
+    }
     partReservationManager.reconcileAllPartRequests();
 }
 
