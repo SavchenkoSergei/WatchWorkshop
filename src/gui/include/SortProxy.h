@@ -16,10 +16,10 @@ protected:
     bool lessThan(const QModelIndex& left, const QModelIndex& right) const override;
 
 private:
-    void resort();                 
+    void resort();
     bool lessValue(int rowA, int rowB) const;
 
     int sortColumn = -1;
     Qt::SortOrder sortOrder = Qt::DescendingOrder;
-    QVector<int> rank;                  
+    QVector<int> rank;
 };

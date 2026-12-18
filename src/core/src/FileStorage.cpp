@@ -42,14 +42,11 @@ std::string FileStorage::path(const std::string& file) const {
     return (fs::path(dataDir) / file).string();
 }
 
-// Шаблон позволяет вызывать лямбды напрямую без std::function и type erasure.
-// Поток намеренно неконстантный: operator<< изменяет его состояние и флаги.
 template <typename Writer>
 void FileStorage::writeFile(const std::string& file, Writer&& writer) const {
     fs::path temporaryPath(path(file));
     temporaryPath += ".tmp";
 
-    // Сначала полностью формируем новый файл, не затрагивая текущий.
     try {
         std::ofstream out(temporaryPath, std::ios::out | std::ios::trunc);
         if (!out) throw FileCorruptedException(file + " (не удалось открыть временный файл)");
@@ -66,7 +63,6 @@ void FileStorage::writeFile(const std::string& file, Writer&& writer) const {
         throw;
     }
 
-    // Резервная копия создаётся только после успешной записи нового содержимого.
     try {
         backupFile(file);
         commitFile(file);
@@ -102,10 +98,8 @@ void FileStorage::commitFile(const std::string& file) const {
 
     std::error_code ec;
     fs::rename(temporaryPath, currentPath, ec);
-    if (!ec) return; // На POSIX rename атомарно заменяет существующий файл.
+    if (!ec) return;
 
-    // На платформах, где rename не заменяет существующий файл, используем
-    // резервную копию для безопасного отката, если финальное переименование не удастся.
     std::error_code existsError;
     const bool currentExists = fs::exists(currentPath, existsError);
     if (existsError) {
@@ -265,7 +259,6 @@ void FileStorage::loadServiceCatalog() const {
         merged.emplace_back(item);
     ServiceCatalog::setAllTemplates(std::move(merged));
 
-    // При миграции старого формата также сохраняем прежний файл как .bak.
     writeFile(servicesFile, [](auto& migrated) {
         ServiceCatalog::writeAll(migrated);
     });
@@ -336,7 +329,7 @@ void restorePartRequestsFromOrders(const OrderRepo& orders, std::vector<PartRequ
             if (const auto existing = std::ranges::find_if(requests, [&order, part](const PartRequest& request) {
                 return request.orderId == order.getId() && request.partId == part->getId();
             }); existing != requests.end()) {
-                // The order's persisted part list is authoritative for allocation.
+
                 existing->allocated = true;
                 existing->consumed = existing->consumed || order.getStatus() >= OrderStatus::Ready;
                 continue;
@@ -348,15 +341,13 @@ void restorePartRequestsFromOrders(const OrderRepo& orders, std::vector<PartRequ
     }
 }
 
-} // namespace
+}
 
 void FileStorage::loadPartRequests(Workshop& workshop) const {
     if (std::ifstream input(path(partRequestsFile)); input) {
         readPartRequestRecords(input, workshop.partRequests, workshop.orders, workshop.parts);
     }
-    // Older versions stored only waiting requests (or no request file). Recover
-    // reservations from the order's persisted part list without assuming that
-    // every part of a started repair was already installed.
+
     restorePartRequestsFromOrders(workshop.orders, workshop.partRequests);
 }
 

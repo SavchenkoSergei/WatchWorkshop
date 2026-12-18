@@ -5,7 +5,7 @@ MasterTableModel::MasterTableModel(MasterRepo& repo, QObject* parent)
 
 QVariant MasterTableModel::data(const QModelIndex& index, int role) const {
     if (!index.isValid()) return {};
-    if (role == Qt::ToolTipRole) role = Qt::DisplayRole;     
+    if (role == Qt::ToolTipRole) role = Qt::DisplayRole;
     if (role != Qt::DisplayRole) return {};
     const Master& m = itemAt(static_cast<std::size_t>(index.row()));
     switch (index.column()) {

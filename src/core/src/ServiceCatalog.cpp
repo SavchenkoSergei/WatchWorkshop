@@ -64,7 +64,7 @@ namespace {
 
     struct CatalogFormat {
         std::size_t count = 0;
-        int requiredVersion = 0; // 0 = infer from each row, 2/3 = explicit header.
+        int requiredVersion = 0;
     };
 
     struct ParsedServiceTemplate {
@@ -215,8 +215,7 @@ bool ServiceCatalog::readAll(std::istream& in) {
         loaded.push_back(std::move(parsed.item));
     }
     setAllTemplates(std::move(loaded));
-    // Legacy catalogs did not contain the standard flag or labor-hour estimate.
-    // Empty unversioned catalogs are treated as legacy so the defaults can be restored.
+
     return format.requiredVersion == 0 && (detectedVersion == 0 || detectedVersion == 1);
 }
 
@@ -263,17 +262,13 @@ double ServiceCatalog::estimateLaborHours(const ServiceTemplate& t, int complexi
         break;
     }
 
-    // The catalog value is the baseline estimate for complexity level 1 and
-    // the first optional unit (where the service type has an additional parameter).
     constexpr double complexityIncreasePerLevel = 0.20;
-    constexpr double extraUnitHours = 0.25; // 15 minutes
+    constexpr double extraUnitHours = 0.25;
     const int additionalUnits = t.extra == ServiceExtra::None ? 0 : std::max(0, extraValue - 1);
     const double rawHours = t.estimatedLaborHours *
         (1.0 + complexityIncreasePerLevel * static_cast<double>(complexity - 1)) +
         extraUnitHours * static_cast<double>(additionalUnits);
 
-    // Keep hundredth-hour precision: the service catalog may contain estimates
-    // that are not multiples of 15 minutes (for example, 0.75 * 1.20 = 0.90).
     const double roundedHours = std::round(rawHours * 100.0) / 100.0;
     if (!std::isfinite(roundedHours) || roundedHours < 0.25 || roundedHours > 80.0)
         throw InvalidInputException("Расчётная трудоёмкость должна быть от 0,25 до 80 часов");

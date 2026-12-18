@@ -1,7 +1,6 @@
 #pragma once
 #include "Service.h"
 
-
 class MechanicalRepairService : public Service {
 public:
     MechanicalRepairService(std::string name, double baseCost, int complexity, int disassemblyLevel,

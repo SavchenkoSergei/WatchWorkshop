@@ -43,7 +43,6 @@ public:
     std::span<const Part* const> getUsedParts() const { return usedParts; }
     std::span<Part* const> getUsedParts() { return usedParts; }
 
-
     void setStatus(OrderStatus newStatus) {
         status = newStatus;
         if (newStatus >= OrderStatus::InProgress) workStarted = true;
@@ -64,8 +63,7 @@ public:
     double totalCost() const;
     double estimatedLaborHours() const;
     int minimumTechnologyDays() const;
-    // Lower-bound date from explicitly configured technological waiting only;
-    // the actual forecast is calculated by Workshop from the assigned master's queue.
+
     std::string minimumTechnologyDate() const;
 
     void resolveLinks(Workshop& w);
@@ -165,8 +163,7 @@ private:
     Master* master = nullptr;
     std::vector<std::shared_ptr<Service>> services;
     OrderStatus status = OrderStatus::Accepted;
-    // Monotonic fact: once work has started, later administrative status changes
-    // must not make the order's reservations available for redistribution.
+
     bool workStarted = false;
     std::string acceptDate;
     std::string issueDate;

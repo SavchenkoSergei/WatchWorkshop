@@ -89,11 +89,9 @@ public:
     Part(int id, std::string name, std::string category, int quantity, double price,
          std::vector<PartFitment> originalFor, std::vector<PartFitment> compatibleWith);
 
-    // Compatibility constructor for the previous OEM-brand based model.
     Part(int id, std::string name, std::string category, int quantity, double price,
          const std::string& oemBrand, std::vector<PartFitment> fitments);
 
-    // Legacy constructor retained for reading and migrating the original parts.txt format.
     Part(int id, std::string name, std::string category, int quantity, double price,
          PartFitment compatibleFitment, bool original);
 
@@ -148,7 +146,7 @@ private:
     std::string category;
     int quantity = 0;
     double price = 0;
-    // These are pairs of watch brand + model, so OEM status is per exact watch fitment.
+
     std::vector<PartFitment> originalFor;
     std::vector<PartFitment> fitments;
 };

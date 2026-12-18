@@ -77,7 +77,7 @@ QVariant partDisplayValue(const Part& part, const Workshop& workshop, int column
     }
 }
 
-} // namespace
+}
 
 QVariant PartTableModel::data(const QModelIndex& index, int role) const {
     if (!index.isValid()) return {};

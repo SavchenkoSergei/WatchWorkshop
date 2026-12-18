@@ -9,7 +9,7 @@
 
 #include "Account.h"
 #include "AccountManager.h"
-#include "PartReservationManager.h"
+#include "PartReservation.h"
 #include "Client.h"
 #include "FileStorage.h"
 #include "LogEntry.h"
@@ -30,8 +30,8 @@ using LogRepo = Repository<LogEntry, std::vector<LogEntry>>;
 struct PartRequest {
     int orderId = 0;
     int partId = 0;
-    bool allocated = false; // false: waiting; true: reserved and removed from free stock.
-    bool consumed = false;  // true: installed; consumed parts are not returned on cancellation.
+    bool allocated = false;
+    bool consumed = false;
 };
 
 struct MasterNotification {
@@ -39,7 +39,6 @@ struct MasterNotification {
     std::string message;
 };
 
-// A single order segment assigned to a master's working day.
 struct PlannedWorkSegment {
     int orderId = 0;
     double hours = 0.0;
@@ -51,8 +50,6 @@ struct PlannedWorkDay {
     std::vector<PlannedWorkSegment> segments;
 };
 
-// Shared projection used by the order table, part queue and master calendar.
-// Keys are master IDs and ISO-8601 working dates (yyyy-MM-dd).
 struct WorkloadSchedule {
     std::map<int, std::map<std::string, PlannedWorkDay>> byMaster;
     std::map<int, std::string> projectedCompletion;
@@ -92,16 +89,12 @@ public:
     int activeOrderId(int watchId) const;
     void assignMaster(int orderId, int masterId);
 
-    // Recalculates each master's queue with an 8-hour working-day capacity.
-    // Orders with unresolved part requests are paused and excluded from this schedule.
     WorkloadSchedule workloadSchedule(const std::string& today) const;
-    // Returns a live forecast for an assigned active order, or the service-only
-    // target date when the order has no assigned master or is already finished.
+
     std::string projectedPlannedDate(int orderId, const std::string& today) const;
     bool isWaitingForParts(int orderId) const;
     std::vector<std::string> waitingPartNamesForOrder(int orderId) const;
-    // Previews a new order in the selected master's current queue without saving it.
-    // minimumTechnologyDays is an optional catalog constraint, not derived from complexity.
+
     std::string previewPlannedDate(int masterId, const std::string& acceptDate,
         double laborHours, int minimumTechnologyDays, const std::string& today) const;
     void takeOrder(int orderId);
@@ -112,8 +105,8 @@ public:
     static bool isStatusAllowed(Role actor, OrderStatus current, OrderStatus next);
 
     AccountManager& accountManager() { return accountManager_; }
-    PartReservationManager& partReservations() { return partReservationManager; }
-    const PartReservationManager& partReservations() const { return partReservationManager; }
+    PartReservation& partReservations() { return partReservation; }
+    const PartReservation& partReservations() const { return partReservation; }
     FileStorage& persistence() { return storage; }
 
 private:
@@ -129,7 +122,7 @@ private:
 
     FileStorage storage;
     Actor actor;
-    PartReservationManager partReservationManager;
+    PartReservation partReservation;
     AccountManager accountManager_;
 
     friend class FileStorage;
@@ -139,6 +132,6 @@ private:
     friend class WorkshopTests;
     friend class DialogController;
     friend class MainWindowDialogs;
-    friend class PartReservationManager;
+    friend class PartReservation;
     friend class AccountManager;
 };

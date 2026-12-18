@@ -687,8 +687,6 @@ bool MainWindow::allowed(int who) const {
     return (who & bit) != 0;
 }
 
-
-
 void MainWindow::createMenus() {
     auto addAction = [this](QMenu* menu, const QString& title, const std::function<void()>& slot,
         int who, const QKeySequence& shortcut = QKeySequence()) {
@@ -754,8 +752,6 @@ void MainWindow::createShortcuts() {
             });
     }
 }
-
-
 
 QWidget* MainWindow::buildMasterCalendar(QWidget* parent) {
     auto page = std::make_unique<QWidget>(parent);

@@ -65,7 +65,6 @@ namespace {
         }
     }
 
-
 class ServiceCatalogDialog final : public QDialog {
 public:
     explicit ServiceCatalogDialog(QWidget* parent = nullptr)

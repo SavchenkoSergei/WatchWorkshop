@@ -42,8 +42,6 @@ namespace dates {
         return Day{ ymd };
     }
 
-    // Belarusian public non-working holidays. Radunitsa is calculated from
-    // Orthodox Easter, so the calendar remains correct in future years.
     inline Day orthodoxEaster(int year) {
         const int a = year % 4;
         const int b = year % 7;
@@ -104,9 +102,7 @@ namespace dates {
     }
 
     inline bool isNonWorkingDay(Day date) {
-        // Official Belarusian five-day-week transfers:
-        // 2026: 20 April is off, 25 April is working (Resolution No. 397).
-        // 2027: 10 May is off, 8 May is working (Resolution No. 499).
+
         if (yearMonthDayIs(date, 2026, 4, 25) || yearMonthDayIs(date, 2027, 5, 8)) return false;
         if (yearMonthDayIs(date, 2026, 4, 20) || yearMonthDayIs(date, 2027, 5, 10)) return true;
         const std::chrono::weekday weekday{ date };

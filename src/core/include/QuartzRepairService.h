@@ -1,7 +1,6 @@
 #pragma once
 #include "Service.h"
 
-
 class QuartzRepairService : public Service {
 public:
     QuartzRepairService(std::string name, double baseCost, int complexity, double estimatedLaborHours = 1.0,

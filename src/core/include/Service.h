@@ -11,10 +11,10 @@ public:
 
     virtual double calculateCost() const = 0;
     double getEstimatedLaborHours() const { return estimatedLaborHours_; }
-    // Optional minimum lead time configured in the catalog; it is not the labor forecast.
+
     int minimumTechnologyDays() const { return minimumTechnologyDays_; }
     virtual void write(std::ostream& os) const = 0;
-    // Version 1: legacy service records; version 2: labor estimate; version 3: + technology minimum.
+
     static std::shared_ptr<Service> read(std::istream& is, int serializationVersion = 1);
 
     const std::string& getName() const { return name_; }

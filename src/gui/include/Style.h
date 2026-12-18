@@ -111,7 +111,7 @@ namespace style_detail {
         {"@arrowDown@", ":/resources/arrow_down_dark.png", ":/resources/arrow_down_light.png"},
     } };
 
-}  
+}
 
 inline QString buildStyle(bool dark) {
     QString qss = QString::fromUtf8(kStyleTemplate.data(), static_cast<qsizetype>(kStyleTemplate.size()));

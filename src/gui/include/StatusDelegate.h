@@ -1,7 +1,6 @@
 #pragma once
 #include <QStyledItemDelegate>
 
-
 class StatusDelegate : public QStyledItemDelegate {
 public:
     explicit StatusDelegate(QObject* parent = nullptr);

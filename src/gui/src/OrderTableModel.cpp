@@ -12,11 +12,11 @@ namespace {
     QColor statusColor(OrderStatus s) {
         switch (s) {
             using enum OrderStatus;
-        case Accepted:    return QColor("#3498db");   // синий
-        case Diagnostics: return QColor("#f39c12");   // оранжевый
-        case InProgress:  return QColor("#27ae60");   // зелёный
-        case Ready:       return QColor("#16a085");   // бирюзовый
-        case Issued:      return QColor("#7f8c8d");   // серый
+        case Accepted:    return QColor("#3498db");
+        case Diagnostics: return QColor("#f39c12");
+        case InProgress:  return QColor("#27ae60");
+        case Ready:       return QColor("#16a085");
+        case Issued:      return QColor("#7f8c8d");
         }
         return QColor("#7f8c8d");
     }
@@ -41,8 +41,8 @@ void OrderTableModel::refresh() {
 }
 
 std::string OrderTableModel::plannedDateFor(const Order& order) const {
-    if (order.getStatus() >= OrderStatus::Ready) return {}; // Completed; no future forecast.
-    if (!order.getMaster()) return {}; // No workload forecast before a master is assigned.
+    if (order.getStatus() >= OrderStatus::Ready) return {};
+    if (!order.getMaster()) return {};
     const auto it = workload_.projectedCompletion.find(order.getId());
     return it != workload_.projectedCompletion.end() ? it->second : std::string{};
 }

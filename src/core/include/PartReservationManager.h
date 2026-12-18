@@ -20,18 +20,15 @@ struct PartRequestResult {
 struct PartQueueEntry {
     int orderId = 0;
     std::string masterName;
-    // For a waiting request this is a conditional projection assuming the
-    // requested part arrives now; it is not shown as the customer's due date.
     std::string plannedDate;
     std::string status;
     bool allocated = false;
     bool waitingForOtherParts = false;
 };
 
-// Coordinates reservations and the waiting queue for competing part requests.
-class PartReservationManager {
+class PartReservation {
 public:
-    explicit PartReservationManager(Workshop& workshop) : workshop_(workshop) {}
+    explicit PartReservation(Workshop& workshop) : workshop_(workshop) {}
 
     bool reconcilePartRequests(int partId, int requestingOrderId = 0);
     void reconcileAllPartRequests();

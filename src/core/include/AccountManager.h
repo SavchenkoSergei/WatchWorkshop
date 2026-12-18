@@ -6,7 +6,6 @@
 
 class Workshop;
 
-// Owns account operations so Workshop remains focused on workshop workflows.
 class AccountManager {
 public:
     explicit AccountManager(Workshop& workshop) : workshop_(workshop) {}

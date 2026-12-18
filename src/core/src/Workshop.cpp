@@ -1,6 +1,6 @@
 #include "Workshop.h"
 #include "AccountManager.h"
-#include "PartReservationManager.h"
+#include "PartReservation.h"
 
 #include <algorithm>
 #include <format>
@@ -133,9 +133,7 @@ namespace {
         tasks.reserve(orders.size());
         for (const Order& order : orders) {
             if (!order.getMaster() || order.getStatus() >= OrderStatus::Ready) continue;
-            // A repair cannot proceed until every requested part is allocated.
-            // For a part queue projection, only requests for that same part are
-            // ignored so competing orders can be compared as if it arrived now.
+
             if (hasPendingPartRequest(order.getId(), requests, ignoredPartId)) continue;
             const double remainingHours = order.estimatedLaborHours() * remainingWorkShare(order.getStatus());
             if (remainingHours <= 0.001) continue;
@@ -226,9 +224,6 @@ namespace {
         const std::vector<PartRequest>& requests) {
         if (!order.getMaster() || order.getStatus() >= OrderStatus::Ready) return {};
 
-        // For queue comparison only, assume the candidate's outstanding parts
-        // arrive together. This gives blocked orders a conditional workload
-        // forecast without exposing it as the customer's committed due date.
         std::vector<PartRequest> conditionalRequests;
         conditionalRequests.reserve(requests.size());
         for (const PartRequest& request : requests) {
@@ -256,7 +251,7 @@ namespace {
         int partId;
         LogRepo& actionLog;
         const Workshop::Actor& actor;
-        PartReservationManager& manager;
+        PartReservation& manager;
         const WorkloadSchedule& workload;
     };
 
@@ -372,9 +367,7 @@ namespace {
                 return order.getId() == orderId;
             });
             if (orderIt == orders.end() || orderIt->getStatus() >= OrderStatus::Ready) continue;
-            // A reservation belonging to a repair that has already started is
-            // locked. Pending requests of that same order may still compete for
-            // the missing component needed to resume the repair.
+
             if (request.allocated && orderIt->hasStartedWork()) continue;
             candidates.emplace_back(std::to_address(orderIt), request.allocated, !request.allocated,
                 index, false, false, std::string{});
@@ -382,9 +375,8 @@ namespace {
         return candidates;
     }
 
-
     void notifyPendingReservation(const ReservationCandidate& candidate, int requestingOrderId,
-        const Part& part, PartReservationManager& manager) {
+        const Part& part, PartReservation& manager) {
         if (!candidate.pending || candidate.order->getId() == requestingOrderId) return;
         if (const Master* master = candidate.order->getMaster()) {
             manager.addMasterNotification(master->getId(), std::format(
@@ -396,8 +388,7 @@ namespace {
     bool allocateWinningReservations(std::vector<ReservationCandidate>& candidates,
         std::size_t winnerCount, int requestingOrderId, ReservationContext& context) {
         bool changed = false;
-        // First release losing pre-start reservations. The operation is performed
-        // inside one reconciliation pass, so no intermediate state is exposed.
+
         for (std::size_t index = winnerCount; index < candidates.size(); ++index) {
             ReservationCandidate& candidate = candidates[index];
             if (!candidate.allocated) continue;
@@ -431,7 +422,7 @@ namespace {
 }
 
 Workshop::Workshop(std::string dataDir)
-    : storage(std::move(dataDir)), partReservationManager(*this), accountManager_(*this) {}
+    : storage(std::move(dataDir)), partReservation(*this), accountManager_(*this) {}
 
 WorkloadSchedule Workshop::workloadSchedule(const std::string& today) const {
     return buildWorkloadSchedule(collectWorkloadTasks(orders, partRequests), today);
@@ -440,11 +431,11 @@ WorkloadSchedule Workshop::workloadSchedule(const std::string& today) const {
 std::string Workshop::projectedPlannedDate(int orderId, const std::string& today) const {
     const Order& order = orders.findById(orderId);
     if (order.getStatus() >= OrderStatus::Ready)
-        return {}; // Completed orders no longer need a future completion forecast.
+        return {};
     if (isWaitingForParts(orderId))
-        return {}; // No honest completion date exists until all requested parts arrive.
+        return {};
     if (!order.getMaster())
-        return {}; // An active order has no workload forecast until a master is assigned.
+        return {};
 
     const WorkloadSchedule schedule = workloadSchedule(today);
     return projectedDateFor(order, schedule);
@@ -474,7 +465,7 @@ std::string Workshop::previewPlannedDate(int masterId, const std::string& accept
 
     std::vector<WorkloadTask> tasks = collectWorkloadTasks(orders, partRequests);
     const std::string targetDate = dates::addWorkdays(acceptDate, minimumTechnologyDays);
-    // The next generated order ID sorts after existing orders with the same target date/status.
+
     tasks.emplace_back(std::numeric_limits<int>::max(), masterId, acceptDate, targetDate,
         laborHours, std::to_underlying(OrderStatus::Accepted));
 
@@ -581,7 +572,7 @@ bool Workshop::addPart(const Part& part) {
         same->addStock(part.getQuantity());
         appendLog(actionLog, actor, "Деталь: приём партии (уже была на складе)", std::format("{}, количество +{}, остаток {}",
             same->getName(), part.getQuantity(), same->getQuantity()));
-        partReservationManager.reconcileAllPartRequests();
+        partReservation.reconcileAllPartRequests();
         return true;
     }
     Part p = part;
@@ -607,7 +598,7 @@ void Workshop::updatePart(int id, const Part& part) {
     p.setId(id);
     parts.update(id, p);
     appendLog(actionLog, actor, "Деталь изменена", std::format("{} (id {}), остаток {}", part.getName(), id, part.getQuantity()));
-    if (part.getQuantity() > previousQuantity) partReservationManager.reconcileAllPartRequests();
+    if (part.getQuantity() > previousQuantity) partReservation.reconcileAllPartRequests();
 }
 
 void Workshop::adjustPartStock(int partId, int delta) {
@@ -618,14 +609,14 @@ void Workshop::adjustPartStock(int partId, int delta) {
         Part& part = parts.findById(partId);
         part.addStock(delta);
         appendLog(actionLog, actor, "Деталь: приём партии", std::format("{}, количество +{}, остаток {}", part.getName(), delta, part.getQuantity()));
-        partReservationManager.reconcileAllPartRequests();
+        partReservation.reconcileAllPartRequests();
     }
     else if (delta < 0) {
         checkRoles(actor.role, { Master, Admin }, "детали списывает мастер");
         Part& part = parts.findById(partId);
         const int qty = -delta;
         part.writeOff(qty);
-        partReservationManager.reconcileAllPartRequests();
+        partReservation.reconcileAllPartRequests();
         appendLog(actionLog, actor, "Деталь списана", std::format("{}, количество {}, остаток {}", part.getName(), qty, part.getQuantity()));
     }
 }
@@ -691,8 +682,6 @@ void Workshop::removeOrder(int id) {
     const std::string label = orderLabel(order);
     int returned = 0;
 
-    // Return only allocated components that have not been marked as installed.
-    // Consumed components remain written off even if the order is cancelled.
     for (const PartRequest& request : partRequests) {
         if (request.orderId != id || !request.allocated || request.consumed) continue;
         Part& part = parts.findById(request.partId);
@@ -701,7 +690,7 @@ void Workshop::removeOrder(int id) {
     }
     std::erase_if(partRequests, [id](const PartRequest& request) { return request.orderId == id; });
     orders.removeById(id);
-    partReservationManager.reconcileAllPartRequests();
+    partReservation.reconcileAllPartRequests();
     const std::string suffix = returned ? std::format(", возвращено неиспользованных деталей: {}", returned) : "";
     appendLog(actionLog, actor, "Заказ удалён", std::format("{}{}", label, suffix));
 }
@@ -740,7 +729,7 @@ void Workshop::assignMaster(int orderId, int masterId) {
     Master& master = masters.findById(masterId);
     order.assignMaster(&master);
     appendLog(actionLog, actor, "Мастер назначен", std::format("{}: {}", orderLabel(order), personName(master.getLastName(), master.getFirstName())));
-    partReservationManager.reconcileAllPartRequests();
+    partReservation.reconcileAllPartRequests();
 }
 
 void Workshop::takeOrder(int orderId) {
@@ -754,10 +743,10 @@ void Workshop::takeOrder(int orderId) {
         throw AccessDeniedException("сложный заказ (сложность 4–5) назначает ресепшен");
     order.assignMaster(&master);
     appendLog(actionLog, actor, "Заказ взят мастером", std::format("{}: {}", orderLabel(order), personName(master.getLastName(), master.getFirstName())));
-    partReservationManager.reconcileAllPartRequests();
+    partReservation.reconcileAllPartRequests();
 }
 
-void PartReservationManager::reconcileAllPartRequests() {
+void PartReservation::reconcileAllPartRequests() {
     const Workshop& workshop = workshop_;
     std::vector<int> partIds;
     partIds.reserve(workshop.partRequests.size());
@@ -765,8 +754,7 @@ void PartReservationManager::reconcileAllPartRequests() {
     std::ranges::sort(partIds);
     const auto uniqueRange = std::ranges::unique(partIds);
     partIds.erase(uniqueRange.begin(), uniqueRange.end());
-    // Allocating one component may make an order ready to start and thereby
-    // change its priority in another component's queue. Repeat until stable.
+
     const std::size_t maxPasses = std::max<std::size_t>(2, partIds.size() + 1);
     for (std::size_t pass = 0; pass < maxPasses; ++pass) {
         bool changed = false;
@@ -783,7 +771,7 @@ void Workshop::addService(int orderId, std::shared_ptr<Service> service) {
     const std::string name = service ? service->getName() : "";
     order.addService(std::move(service));
     appendLog(actionLog, actor, "Услуга добавлена в заказ", std::format("{}: {}", orderLabel(order), name));
-    partReservationManager.reconcileAllPartRequests();
+    partReservation.reconcileAllPartRequests();
 }
 
 void Workshop::removeService(int orderId, std::size_t serviceIndex) {
@@ -794,15 +782,15 @@ void Workshop::removeService(int orderId, std::size_t serviceIndex) {
         ? order.getServices()[serviceIndex]->getName() : "";
     order.removeService(serviceIndex);
     appendLog(actionLog, actor, "Услуга удалена из заказа", std::format("{}: {}", orderLabel(order), name));
-    partReservationManager.reconcileAllPartRequests();
+    partReservation.reconcileAllPartRequests();
 }
 
-void PartReservationManager::addMasterNotification(int masterId, std::string message) {
+void PartReservation::addMasterNotification(int masterId, std::string message) {
     if (masterId != 0 && !message.empty())
         workshop_.notifications.emplace_back(masterId, std::move(message));
 }
 
-std::vector<std::string> PartReservationManager::takeNotifications(int masterId) {
+std::vector<std::string> PartReservation::takeNotifications(int masterId) {
     Workshop& workshop = workshop_;
     std::vector<std::string> result;
     for (auto it = workshop.notifications.begin(); it != workshop.notifications.end();) {
@@ -817,7 +805,7 @@ std::vector<std::string> PartReservationManager::takeNotifications(int masterId)
     return result;
 }
 
-std::vector<PartQueueEntry> PartReservationManager::getPartQueue(int partId) const {
+std::vector<PartQueueEntry> PartReservation::getPartQueue(int partId) const {
     const Workshop& workshop = workshop_;
     (void)workshop.parts.findById(partId);
     auto entries = collectPartQueueEntries(partId, workshop.orders, workshop.partRequests);
@@ -834,7 +822,7 @@ std::vector<PartQueueEntry> PartReservationManager::getPartQueue(int partId) con
     return result;
 }
 
-bool PartReservationManager::reconcilePartRequests(int partId, int requestingOrderId) {
+bool PartReservation::reconcilePartRequests(int partId, int requestingOrderId) {
     Workshop& workshop = workshop_;
     Part& part = workshop.parts.findById(partId);
     auto candidates = collectReservationCandidates(workshop.orders, workshop.partRequests, partId);
@@ -843,10 +831,6 @@ bool PartReservationManager::reconcilePartRequests(int partId, int requestingOrd
     const WorkloadSchedule workload = buildWorkloadSchedule(
         collectWorkloadTasks(workshop.orders, workshop.partRequests, partId), dates::today());
 
-    // A started repair's allocated parts are locked and omitted from candidates.
-    // All other reservations may be moved to a more urgent request. Priority:
-    // can start immediately -> earlier forecast (when both exist) -> assigned
-    // master (when forecasts tie/are unavailable) -> original FIFO sequence.
     for (ReservationCandidate& candidate : candidates) {
         candidate.canStart = !hasPendingPartRequest(
             candidate.order->getId(), workshop.partRequests, partId);
@@ -888,7 +872,7 @@ bool PartReservationManager::reconcilePartRequests(int partId, int requestingOrd
     return allocateWinningReservations(candidates, winnerCount, requestingOrderId, context);
 }
 
-PartRequestResult PartReservationManager::requestPartForOrder(int orderId, int partId) {
+PartRequestResult PartReservation::requestPartForOrder(int orderId, int partId) {
     Workshop& workshop = workshop_;
     Order& order = workshop.orders.findById(orderId);
     Part& part = workshop.parts.findById(partId);
@@ -942,7 +926,7 @@ PartRequestResult PartReservationManager::requestPartForOrder(int orderId, int p
     return { allocated, winnerId, waiting, stillWaitingForParts };
 }
 
-void PartReservationManager::removeUsedPart(int orderId, int partId, PartRemovalDisposition disposition) {
+void PartReservation::removeUsedPart(int orderId, int partId, PartRemovalDisposition disposition) {
     Workshop& workshop = workshop_;
     Order& order = workshop.orders.findById(orderId);
     Part& part = workshop.parts.findById(partId);
@@ -963,8 +947,6 @@ void PartReservationManager::removeUsedPart(int orderId, int partId, PartRemoval
         return item.orderId == orderId && item.partId == partId;
     });
 
-    // A waiting request has not taken a physical item from stock, so cancelling
-    // it must not change the inventory regardless of the selected disposition.
     const bool returnedToStock = wasAllocated && disposition == PartRemovalDisposition::ReturnToStock;
     if (returnedToStock) part.addStock(1);
 
@@ -980,7 +962,7 @@ void PartReservationManager::removeUsedPart(int orderId, int partId, PartRemoval
     reconcileAllPartRequests();
 }
 
-void PartReservationManager::markPartConsumed(int orderId, int partId) {
+void PartReservation::markPartConsumed(int orderId, int partId) {
     Workshop& workshop = workshop_;
     const Order& order = workshop.orders.findById(orderId);
     checkOrderAccess(workshop.actor, order, { Role::Admin }, "установку детали отмечает мастер своего заказа");
@@ -1001,7 +983,7 @@ bool Workshop::isStatusAllowed(Role who, OrderStatus current, OrderStatus next) 
     using enum OrderStatus;
     using enum Role;
 
-    if (who == Admin) return true; // Administrative correction may move either direction.
+    if (who == Admin) return true;
     if (who == Guest || next <= current || current == Issued) return false;
     if (who == Master)
         return next == Diagnostics || next == InProgress || next == Ready;
@@ -1019,10 +1001,8 @@ void Workshop::changeStatus(int orderId, OrderStatus next) {
     appendLog(actionLog, actor, "Смена статуса",
         std::format("{}: {} → {}{}", orderLabel(order), statusToString(previous), statusToString(next),
             administratorOverride ? " (административное изменение)" : ""));
-    partReservationManager.reconcileAllPartRequests();
+    partReservation.reconcileAllPartRequests();
 }
-
-
 
 Account AccountManager::login(const std::string& login, const std::string& password) const {
     const auto it = workshop_.accounts.findIf([&login](const Account& account) {
