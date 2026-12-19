@@ -363,3 +363,4 @@ MigrationBackup/
 FodyWeavers.xsd
 /src/watchWorkshop.zip
 /src/WatchWorkshop.zip
+/CMakeUserPresets.json
