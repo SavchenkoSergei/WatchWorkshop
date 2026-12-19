@@ -6,7 +6,8 @@
 
 class ObjectNotFoundException : public WorkshopException {
 public:
-    explicit ObjectNotFoundException(int objectId): WorkshopException(std::format("Объект не найден, id = {}", objectId)),
+    explicit ObjectNotFoundException(int objectId)
+        : WorkshopException(std::format("Объект не найден, id = {}", objectId)),
           objectId(objectId) {
     }
 

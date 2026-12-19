@@ -385,6 +385,15 @@ namespace {
         }
     }
 
+    void notifyReservationReassigned(const ReservationCandidate& candidate,
+        const Part& part, PartReservation& manager) {
+        if (const Master* master = candidate.order->getMaster()) {
+            manager.addMasterNotification(master->getId(), std::format(
+                "Резерв детали «{}» снят с заказа №{} из-за перераспределения в пользу более приоритетной заявки. Заказ снова ожидает эту деталь.",
+                part.getName(), candidate.order->getId()));
+        }
+    }
+
     bool allocateWinningReservations(std::vector<ReservationCandidate>& candidates,
         std::size_t winnerCount, int requestingOrderId, ReservationContext& context) {
         bool changed = false;
@@ -397,6 +406,7 @@ namespace {
             context.requests[candidate.requestIndex].allocated = false;
             candidate.allocated = false;
             changed = true;
+            notifyReservationReassigned(candidate, context.part, context.manager);
             appendLog(context.actionLog, context.actor, "Резерв детали перераспределён",
                 std::format("{}: деталь «{}» освобождена из заказа №{} для более приоритетной заявки",
                     orderLabel(*candidate.order), context.part.getName(), candidate.order->getId()));

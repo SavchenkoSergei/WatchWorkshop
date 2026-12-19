@@ -6,7 +6,8 @@
 
 class ObjectInUseException : public WorkshopException {
 public:
-    explicit ObjectInUseException(const std::string& reason): WorkshopException("Нельзя удалить: " + reason), reason(reason) {
+    explicit ObjectInUseException(const std::string& reason)
+        : WorkshopException("Нельзя удалить: " + reason), reason(reason) {
     }
 
     const std::string& getReason() const { return reason; }

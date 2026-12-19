@@ -6,7 +6,8 @@
 
 class FileCorruptedException : public WorkshopException {
 public:
-    explicit FileCorruptedException(const std::string& fileName): WorkshopException("Файл повреждён или недоступен: " + fileName), fileName(fileName) {
+    explicit FileCorruptedException(const std::string& fileName)
+        : WorkshopException("Файл повреждён или недоступен: " + fileName), fileName(fileName) {
     }
 
     const std::string& getFileName() const { return fileName; }
