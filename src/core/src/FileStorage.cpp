@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
-#include <cstdio>
+#include <print>
 #include <exception>
 #include <fstream>
 #include <sstream>
@@ -46,13 +46,13 @@ void FileStorage::appendPendingLogEntry(const LogEntry& entry) const noexcept {
         std::error_code ec;
         fs::create_directories(dataDir, ec);
         if (ec) {
-            std::fprintf(stderr, "Failed to create audit log directory: %s\n", ec.message().c_str());
+            std::print(stderr, "Failed to create audit log directory: {}\n", ec.message());
             return;
         }
 
         std::ofstream output(path(pendingLogFile), std::ios::out | std::ios::app);
         if (!output) {
-            std::fprintf(stderr, "Failed to open pending audit log: %s\n", pendingLogFile.c_str());
+            std::print(stderr, "Failed to open pending audit log: {}\n", pendingLogFile);
             return;
         }
 
@@ -61,14 +61,14 @@ void FileStorage::appendPendingLogEntry(const LogEntry& entry) const noexcept {
         output << pending;
         output.flush();
         if (!output) {
-            std::fprintf(stderr, "Failed to write pending audit log: %s\n", pendingLogFile.c_str());
+            std::print(stderr, "Failed to write pending audit log: {}\n", pendingLogFile);
         }
     }
     catch (const std::exception& error) {
-        std::fprintf(stderr, "Failed to append pending audit log: %s\n", error.what());
+        std::print(stderr, "Failed to append pending audit log: {}\n", error.what());
     }
     catch (...) {
-        std::fputs("Failed to append pending audit log: unknown error\n", stderr);
+        std::print(stderr, "Failed to append pending audit log: unknown error\n");
     }
 }
 
