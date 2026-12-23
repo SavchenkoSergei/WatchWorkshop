@@ -20,6 +20,7 @@ int main(int argc, char* argv[]) {
         workshop.persistence().loadAll(workshop);
     }
     catch (const WorkshopException& e) {
+        workshop.recordAuditEvent("система", Role::Guest, "Ошибка загрузки", e.what());
         QMessageBox::critical(nullptr, "Не удалось загрузить данные",
             QString::fromUtf8(e.what()) +
             "\n\nФайлы не переименовывались и не удалялись. Проверьте содержимое папки data и резервные файлы .bak.");

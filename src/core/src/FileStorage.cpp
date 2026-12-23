@@ -4,7 +4,10 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cstdio>
+#include <exception>
 #include <fstream>
+#include <sstream>
 #include <optional>
 #include <iomanip>
 #include <system_error>
@@ -37,6 +40,37 @@ namespace {
 }
 
 FileStorage::FileStorage(std::string dataDir) : dataDir(std::move(dataDir)) {}
+
+void FileStorage::appendPendingLogEntry(const LogEntry& entry) const noexcept {
+    try {
+        std::error_code ec;
+        fs::create_directories(dataDir, ec);
+        if (ec) {
+            std::fprintf(stderr, "Failed to create audit log directory: %s\n", ec.message().c_str());
+            return;
+        }
+
+        std::ofstream output(path(pendingLogFile), std::ios::out | std::ios::app);
+        if (!output) {
+            std::fprintf(stderr, "Failed to open pending audit log: %s\n", pendingLogFile.c_str());
+            return;
+        }
+
+        const LogEntry pending(0, entry.getTime(), entry.getLogin(), entry.getRole(),
+            entry.getAction(), entry.getDetails());
+        output << pending;
+        output.flush();
+        if (!output) {
+            std::fprintf(stderr, "Failed to write pending audit log: %s\n", pendingLogFile.c_str());
+        }
+    }
+    catch (const std::exception& error) {
+        std::fprintf(stderr, "Failed to append pending audit log: %s\n", error.what());
+    }
+    catch (...) {
+        std::fputs("Failed to append pending audit log: unknown error\n", stderr);
+    }
+}
 
 std::string FileStorage::path(const std::string& file) const {
     return (fs::path(dataDir) / file).string();
@@ -222,6 +256,9 @@ void FileStorage::saveAll(const Workshop& w) const {
         for (const MasterNotification& notification : w.notifications)
             out << notification.masterId << ' ' << std::quoted(notification.message) << '\n';
     });
+
+    std::error_code pendingError;
+    fs::remove(path(pendingLogFile), pendingError);
 }
 
 void FileStorage::clearWorkshop(Workshop& workshop) const {
@@ -367,6 +404,32 @@ void FileStorage::loadNotifications(Workshop& workshop) const {
     }
 }
 
+void FileStorage::loadPendingLogEntries(Workshop& workshop) const {
+    std::ifstream input(path(pendingLogFile));
+    if (!input) return;
+
+    std::string line;
+    while (std::getline(input, line)) {
+        std::istringstream record(line);
+        LogEntry pending;
+        if (!(record >> pending)) continue;
+
+        if (const bool alreadySaved = std::ranges::any_of(workshop.actionLog,
+            [&pending](const LogEntry& existing) {
+                return existing.getTime() == pending.getTime() &&
+                    existing.getLogin() == pending.getLogin() &&
+                    existing.getRole() == pending.getRole() &&
+                    existing.getAction() == pending.getAction() &&
+                    existing.getDetails() == pending.getDetails();
+            }); alreadySaved) {
+            continue;
+        }
+
+        workshop.actionLog.add(LogEntry(workshop.actionLog.nextId(), pending.getTime(),
+            pending.getLogin(), pending.getRole(), pending.getAction(), pending.getDetails()));
+    }
+}
+
 void FileStorage::loadAll(Workshop& w) const {
     clearWorkshop(w);
     restoreBackups();
@@ -401,6 +464,7 @@ void FileStorage::loadAll(Workshop& w) const {
         loadPartRequests(w);
         current = notificationsFile;
         loadNotifications(w);
+        loadPendingLogEntries(w);
     } catch (const WorkshopException&) {
         clearWorkshop(w);
         ServiceCatalog::setAllTemplates({});

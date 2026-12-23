@@ -355,9 +355,25 @@ namespace {
     }
 
     template <typename F>
-    void runGuarded(QWidget* parent, F&& action) {
+    void runGuarded(QWidget* parent, Workshop* workshop, F&& action) {
         try {
             action();
+        }
+        catch (const AccessDeniedException& e) {
+            if (workshop) {
+                const auto& actor = workshop->getActor();
+                workshop->recordAuditEvent(actor.login, actor.role,
+                    "Запрещённое действие", e.what());
+            }
+            QMessageBox::warning(parent, "Ошибка", QString::fromUtf8(e.what()));
+        }
+        catch (const FileCorruptedException& e) {
+            if (workshop) {
+                const auto& actor = workshop->getActor();
+                workshop->recordAuditEvent(actor.login, actor.role,
+                    "Ошибка сохранения", e.what());
+            }
+            QMessageBox::warning(parent, "Ошибка", QString::fromUtf8(e.what()));
         }
         catch (const WorkshopException& e) {
             QMessageBox::warning(parent, "Ошибка", QString::fromUtf8(e.what()));
@@ -701,7 +717,7 @@ void MainWindow::createMenus() {
         QAction* save = file->addAction("Сохранить");
         save->setShortcut(QKeySequence::Save);
         connect(save, &QAction::triggered, this, [this] {
-            runGuarded(this, [this] {
+            runGuarded(this, workshop, [this] {
                 workshop->persistence().saveAll(*workshop);
                 statusBar()->showMessage("Данные сохранены", 3000);
                 });
@@ -873,6 +889,9 @@ void MainWindow::closeEvent(QCloseEvent* event) {
             workshop->persistence().saveAll(*workshop);
             event->accept();
         } catch (const FileCorruptedException& error) {
+            const auto& actor = workshop->getActor();
+            workshop->recordAuditEvent(actor.login, actor.role,
+                "Ошибка сохранения", error.what());
             QMessageBox::critical(this, "Ошибка сохранения",
                 QString("Не удалось сохранить данные. Приложение останется открытым.\n\n%1")
                     .arg(QString::fromUtf8(error.what())));
@@ -887,6 +906,9 @@ void MainWindow::closeEvent(QCloseEvent* event) {
             try {
                 workshop->persistence().loadAll(*workshop);
             } catch (const FileCorruptedException& error) {
+                const auto& actor = workshop->getActor();
+                workshop->recordAuditEvent(actor.login, actor.role,
+                    "Ошибка загрузки", error.what());
                 QMessageBox::critical(this, "Ошибка отмены изменений",
                     QString("Не удалось повторно загрузить сохранённые данные.\n\n%1")
                         .arg(QString::fromUtf8(error.what())));

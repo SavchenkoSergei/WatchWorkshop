@@ -56,9 +56,25 @@ namespace {
     }
 
     template <typename F>
-    void runGuarded(QWidget* parent, F&& action) {
+    void runGuarded(QWidget* parent, Workshop* workshop, F&& action) {
         try {
             action();
+        }
+        catch (const AccessDeniedException& e) {
+            if (workshop) {
+                const auto& actor = workshop->getActor();
+                workshop->recordAuditEvent(actor.login, actor.role,
+                    "Запрещённое действие", e.what());
+            }
+            QMessageBox::warning(parent, "Ошибка", QString::fromUtf8(e.what()));
+        }
+        catch (const FileCorruptedException& e) {
+            if (workshop) {
+                const auto& actor = workshop->getActor();
+                workshop->recordAuditEvent(actor.login, actor.role,
+                    "Ошибка сохранения", e.what());
+            }
+            QMessageBox::warning(parent, "Ошибка", QString::fromUtf8(e.what()));
         }
         catch (const WorkshopException& e) {
             QMessageBox::warning(parent, "Ошибка", QString::fromUtf8(e.what()));
@@ -519,7 +535,7 @@ void MainWindowDialogs::updateLogPagination() {
 }
 
 void MainWindowDialogs::manageServiceCatalog() {
-    runGuarded(&mainWindow, [this] {
+    runGuarded(&mainWindow, mainWindow.workshop, [this] {
         ServiceCatalogDialog dialog(&mainWindow);
         if (dialog.exec() != QDialog::Accepted) return;
         ServiceCatalog::setAllTemplates(dialog.templates());
@@ -581,7 +597,7 @@ QString MainWindowDialogs::detailsHtml(int tabIndex, int id) const {
 
 void MainWindowDialogs::showDetails(int tabIndex) {
     const auto tab = static_cast<MainWindow::Tab>(tabIndex);
-    runGuarded(&mainWindow, [this, tab] {
+    runGuarded(&mainWindow, mainWindow.workshop, [this, tab] {
         const int id = mainWindow.selectedId(tab);
         const QString title = tab == MainWindow::OrdersTab ? "Заказ №" + QString::number(id) : QString("Часы");
         DetailsDialog dlg(title, detailsHtml(static_cast<int>(tab), id), &mainWindow);
@@ -590,7 +606,7 @@ void MainWindowDialogs::showDetails(int tabIndex) {
 }
 
 void MainWindow::addWatchFor(int clientId) {
-    runGuarded(this, [this, clientId] {
+    runGuarded(this, workshop, [this, clientId] {
         WatchDialog dlg(choicesFor(ClientsTab), this, nullptr, clientId);
         if (dlg.exec() != QDialog::Accepted) return;
         workshop->acceptWatch(dlg.getWatch());
@@ -599,7 +615,7 @@ void MainWindow::addWatchFor(int clientId) {
 }
 
 void MainWindow::createOrderFor(int clientId, int watchId) {
-    runGuarded(this, [this, clientId, watchId] {
+    runGuarded(this, workshop, [this, clientId, watchId] {
         if (watchId != 0)
             if (const int active = workshop->activeOrderId(watchId)) {
                 QMessageBox::information(this, "Новый заказ",
@@ -615,7 +631,7 @@ void MainWindow::createOrderFor(int clientId, int watchId) {
 }
 
 void MainWindow::applyOrderAction(int mode, int orderId, int value) {
-    runGuarded(this, [this, mode, orderId, value] {
+    runGuarded(this, workshop, [this, mode, orderId, value] {
         dialogController.applyOrderActionImpl(mode, orderId, value);
     });
 }
@@ -630,7 +646,7 @@ void MainWindow::onAddCurrent() {
     if (tab == WatchesTab) { addWatchFor(0); return; }
     if (tab == OrdersTab) { createOrderFor(0, 0); return; }
 
-    runGuarded(this, [this, tab] { dialogController.addRecordForTab(static_cast<int>(tab)); });
+    runGuarded(this, workshop, [this, tab] { dialogController.addRecordForTab(static_cast<int>(tab)); });
 }
 
 void MainWindowDialogs::addRecordForTab(int tabIndex) {
@@ -665,7 +681,7 @@ void MainWindow::onEdit() {
     const Tab tab = currentTab();
     if (tab >= LogTab) return;
     if (!allowed((tab == MastersTab || tab == PartsTab) ? AdminOnly : FrontDesk)) return;
-    runGuarded(this, [this, tab] { dialogController.editRecordForTab(static_cast<int>(tab)); });
+    runGuarded(this, workshop, [this, tab] { dialogController.editRecordForTab(static_cast<int>(tab)); });
 }
 
 void MainWindowDialogs::editRecordForTab(int tabIndex) {
@@ -713,7 +729,7 @@ void MainWindowDialogs::editRecordForTab(int tabIndex) {
 
 void MainWindow::onDelete() {
     if (currentTab() >= LogTab || !allowed(AdminOnly)) return;
-    runGuarded(this, [this] {
+    runGuarded(this, workshop, [this] {
         const Tab tab = currentTab();
         const int id = selectedId(tab);
         if (QMessageBox::question(this, "Удаление", "Удалить выбранную запись?") != QMessageBox::Yes)
@@ -733,7 +749,7 @@ void MainWindow::onDelete() {
 }
 
 void MainWindow::onTakeOrder() {
-    runGuarded(this, [this] {
+    runGuarded(this, workshop, [this] {
         const int orderId = selectedId(OrdersTab);
         workshop->takeOrder(orderId);
         refreshTab(OrdersTab);
@@ -742,7 +758,7 @@ void MainWindow::onTakeOrder() {
 
 void MainWindow::onChangeStatus() {
     if (!allowed(Staff)) return;
-    runGuarded(this, [this] {
+    runGuarded(this, workshop, [this] {
         const int orderId = selectedId(OrdersTab);
         if (session.role == Role::Master && !dialogController.ownsOrder(orderId))
             throw AccessDeniedException("статус заказа меняет мастер, который его взял");
@@ -765,7 +781,7 @@ void MainWindow::onChangeStatus() {
 }
 
 void MainWindow::onPartStock(bool writeOff) {
-    runGuarded(this, [this, writeOff] {
+    runGuarded(this, workshop, [this, writeOff] {
         const int partId = selectedId(PartsTab);
         bool ok = false;
         const int qty = QInputDialog::getInt(this,
@@ -843,7 +859,7 @@ void MainWindowDialogs::applyOrderActionImpl(int mode, int orderId, int value) {
 }
 
 void MainWindowDialogs::addPartToOrder(int orderId) {
-    runGuarded(&mainWindow, [this, orderId] { addPartToOrderImpl(orderId); });
+    runGuarded(&mainWindow, mainWindow.workshop, [this, orderId] { addPartToOrderImpl(orderId); });
 }
 
 void MainWindowDialogs::addPartToOrderImpl(int orderId) {
@@ -966,7 +982,7 @@ void MainWindowDialogs::removePartFromOrder(int orderId) {
 }
 
 void MainWindowDialogs::markPartConsumed(int orderId) {
-    runGuarded(&mainWindow, [this, orderId] { markPartConsumedImpl(orderId); });
+    runGuarded(&mainWindow, mainWindow.workshop, [this, orderId] { markPartConsumedImpl(orderId); });
 }
 
 void MainWindowDialogs::markPartConsumedImpl(int orderId) {
@@ -993,7 +1009,7 @@ void MainWindowDialogs::markPartConsumedImpl(int orderId) {
 }
 
 void MainWindow::onOrderItem(int kind, bool remove) {
-    runGuarded(this, [this, kind, remove] {
+    runGuarded(this, workshop, [this, kind, remove] {
         const int orderId = selectedId(OrdersTab);
         if (kind == 0) {
             remove ? dialogController.removeServiceFromOrder(orderId) : dialogController.addServiceToOrder(orderId);
@@ -1047,7 +1063,7 @@ void MainWindowDialogs::changePasswordDialog() {
 }
 
 void MainWindowDialogs::onAccountAction(int mode) {
-    runGuarded(&mainWindow, [this, mode] {
+    runGuarded(&mainWindow, mainWindow.workshop, [this, mode] {
         if (mode == 0) createAccountDialog();
         else if (mode == 1) removeAccountDialog();
         else changePasswordDialog();

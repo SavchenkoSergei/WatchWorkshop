@@ -67,6 +67,8 @@ public:
 
     void setActor(const std::string& login, Role role, int masterId);
     const Actor& getActor() const { return actor; }
+    void recordAuditEvent(const std::string& login, Role role,
+        const std::string& action, const std::string& details);
 
     void addClient(const Client& client);
     void addMaster(const Master& master);

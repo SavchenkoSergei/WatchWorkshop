@@ -490,6 +490,24 @@ void Workshop::setActor(const std::string& login, Role role, int masterId) {
         appendLog(actionLog, actor, "Вход в систему", std::format("роль: {}", roleToString(role)));
 }
 
+void Workshop::recordAuditEvent(const std::string& login, Role role,
+    const std::string& action, const std::string& details) {
+    const auto now = std::chrono::system_clock::now();
+    const auto local = std::chrono::zoned_time{ std::chrono::current_zone(), now }.get_local_time();
+    const auto localDays = std::chrono::floor<std::chrono::days>(local);
+    const std::chrono::hh_mm_ss timeOfDay{ local - localDays };
+    const auto microseconds = std::chrono::duration_cast<std::chrono::microseconds>(
+        local - std::chrono::floor<std::chrono::seconds>(local)).count();
+    const std::string timestamp = std::format("{} {:02d}:{:02d}:{:02d}.{:06}",
+        dates::format(dates::Day{ localDays.time_since_epoch() }),
+        timeOfDay.hours().count(), timeOfDay.minutes().count(),
+        timeOfDay.seconds().count(), microseconds);
+
+    LogEntry entry(actionLog.nextId(), timestamp, login, role, action, details);
+    actionLog.add(entry);
+    storage.appendPendingLogEntry(entry);
+}
+
 void Workshop::addClient(const Client& client) {
     checkRoles(actor.role, { Role::Reception, Role::Admin }, "клиентов добавляет ресепшен");
     checkClient(client);
@@ -1018,8 +1036,11 @@ Account AccountManager::login(const std::string& login, const std::string& passw
     const auto it = workshop_.accounts.findIf([&login](const Account& account) {
         return account.getLogin() == login;
     });
-    if (it == workshop_.accounts.end() || !it->checkPassword(password))
+    if (it == workshop_.accounts.end() || !it->checkPassword(password)) {
+        workshop_.recordAuditEvent(login, Role::Guest,
+            "Неудачная попытка входа", "Неверный логин или пароль");
         throw InvalidInputException("неверный логин или пароль");
+    }
     return *it;
 }
 

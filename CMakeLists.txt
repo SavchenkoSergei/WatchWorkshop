@@ -31,7 +31,10 @@ add_library(workshop_core STATIC
     src/core/src/ServiceCatalog.cpp
     src/core/src/FileStorage.cpp
     src/core/src/Workshop.cpp)
-target_include_directories(workshop_core PUBLIC src/core/include)
+target_include_directories(workshop_core PUBLIC
+        src/core/include
+        src/core/include/exceptions
+)
 
 find_package(QT NAMES Qt6 Qt5 COMPONENTS Widgets)
 if(QT_FOUND)

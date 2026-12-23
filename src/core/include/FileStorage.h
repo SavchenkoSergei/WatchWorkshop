@@ -4,6 +4,7 @@
 #include "Repository.h"
 
 class Workshop;
+class LogEntry;
 
 class FileStorage {
 public:
@@ -14,6 +15,7 @@ public:
     void saveAll(const Workshop& w) const;
 
     void loadAll(Workshop& w) const;
+    void appendPendingLogEntry(const LogEntry& entry) const noexcept;
 
 private:
     template <typename T, typename C>
@@ -33,6 +35,7 @@ private:
     void loadServiceCatalog() const;
     void loadPartRequests(Workshop& workshop) const;
     void loadNotifications(Workshop& workshop) const;
+    void loadPendingLogEntries(Workshop& workshop) const;
 
     std::string dataDir;
     std::string clientsFile = "clients.txt";
@@ -46,4 +49,5 @@ private:
     std::string notificationsFile = "notifications.txt";
     std::string servicesFile = "services.txt";
     std::string defaultServicesFile = "services_defaults.txt";
+    std::string pendingLogFile = "audit_pending.log";
 };
