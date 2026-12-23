@@ -354,32 +354,17 @@ namespace {
         return QSettings("WatchWorkshop", "WatchWorkshop").value("darkTheme", false).toBool();
     }
 
-    template <typename F>
-    void runGuarded(QWidget* parent, Workshop* workshop, F&& action) {
-        try {
-            action();
-        }
-        catch (const AccessDeniedException& e) {
-            if (workshop) {
-                const auto& actor = workshop->getActor();
-                workshop->recordAuditEvent(actor.login, actor.role,
-                    "Запрещённое действие", e.what());
-            }
-            QMessageBox::warning(parent, "Ошибка", QString::fromUtf8(e.what()));
-        }
-        catch (const FileCorruptedException& e) {
-            if (workshop) {
-                const auto& actor = workshop->getActor();
-                workshop->recordAuditEvent(actor.login, actor.role,
-                    "Ошибка сохранения", e.what());
-            }
-            QMessageBox::warning(parent, "Ошибка", QString::fromUtf8(e.what()));
-        }
-        catch (const WorkshopException& e) {
-            QMessageBox::warning(parent, "Ошибка", QString::fromUtf8(e.what()));
-        }
+
+}
+
+void gui_detail::showGuardedException(QWidget* parent, Workshop* workshop,
+    const WorkshopException& error, const char* auditAction) {
+    if (workshop && auditAction) {
+        const auto& actor = workshop->getActor();
+        workshop->recordAuditEvent(actor.login, actor.role, auditAction, error.what());
     }
 
+    QMessageBox::warning(parent, "Ошибка", QString::fromUtf8(error.what()));
 }
 
 MainWindow::MainWindow(Workshop* workshop, Role role, int accountId, const QString& userName,
@@ -717,7 +702,7 @@ void MainWindow::createMenus() {
         QAction* save = file->addAction("Сохранить");
         save->setShortcut(QKeySequence::Save);
         connect(save, &QAction::triggered, this, [this] {
-            runGuarded(this, workshop, [this] {
+            gui_detail::runGuarded(this, workshop, [this] {
                 workshop->persistence().saveAll(*workshop);
                 statusBar()->showMessage("Данные сохранены", 3000);
                 });

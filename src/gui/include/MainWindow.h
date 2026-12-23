@@ -1,6 +1,5 @@
 #pragma once
 #include <array>
-#include <functional>
 #include <QKeySequence>
 #include <QList>
 #include <QMainWindow>
@@ -33,6 +32,29 @@ class SortProxy;
 class Workshop;
 class Order;
 class ContextMenuBuilder;
+
+namespace gui_detail {
+
+void showGuardedException(QWidget* parent, Workshop* workshop,
+    const WorkshopException& error, const char* auditAction);
+
+template <typename F>
+void runGuarded(QWidget* parent, Workshop* workshop, F&& action) {
+    try {
+        action();
+    }
+    catch (const AccessDeniedException& e) {
+        showGuardedException(parent, workshop, e, "Запрещённое действие");
+    }
+    catch (const FileCorruptedException& e) {
+        showGuardedException(parent, workshop, e, "Ошибка сохранения");
+    }
+    catch (const WorkshopException& e) {
+        showGuardedException(parent, workshop, e, nullptr);
+    }
+}
+
+} // namespace gui_detail
 
 class MainWindow : public QMainWindow {
 public:
